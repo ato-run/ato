@@ -20,8 +20,8 @@ use ato_formation::authoring::{
     BROWSER_PROTOCOL, BindingContext, BoundContract, BoundDerivation, BoundInput, BoundPort,
     BoundRequirement, BoundStep, ClientAddressTransport, DerivationDraft, EffectClass,
     HTTP_CONTRACT_VERIFIER, HTTP_PROTOCOL, PROCESS_PROTOCOL, PortDraft, SCENARIO_CONTRACT_VERIFIER,
-    STATE_FILESYSTEM_PROTOCOL, StateAccess, StepDraft, TCP_PROTOCOL, TLS_CONTRACT_VERIFIER, TlsStart,
-    WORKSPACE_PROTOCOL, bind, validate_tls_server_name,
+    STATE_FILESYSTEM_PROTOCOL, StateAccess, StepDraft, TCP_PROTOCOL, TLS_CONTRACT_VERIFIER,
+    TlsStart, WORKSPACE_PROTOCOL, bind, validate_tls_server_name,
 };
 use ato_formation::capsule_toml::{CAPSULE_FILE_NAME, parse_capsule_toml};
 use ato_formation::capsule_toml_v2::{
@@ -29,14 +29,13 @@ use ato_formation::capsule_toml_v2::{
 };
 use ato_formation::scenario::{SCENARIO_SCHEMA, ScenarioV1};
 use ato_materializer_static_web::validate_relative_path;
-use ato_objects::{
-    PORTABLE_APPLICATION_BUNDLE_VERSION, PORTABLE_APPLICATION_PROFILE, PortableApplicationBundle,
-    PortableBundleIndex, PortableBundleObjectDescriptor,
-    PortableBundleObjectKind, PortableBundlePayload, decode_portable_application_bundle,
-    encode_portable_application_bundle,
-};
 #[cfg(test)]
 use ato_objects::PortableBundleError;
+use ato_objects::{
+    PORTABLE_APPLICATION_BUNDLE_VERSION, PORTABLE_APPLICATION_PROFILE, PortableApplicationBundle,
+    PortableBundleIndex, PortableBundleObjectDescriptor, PortableBundleObjectKind,
+    PortableBundlePayload, decode_portable_application_bundle, encode_portable_application_bundle,
+};
 use base64::Engine;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -67,6 +66,8 @@ pub mod state_continuity;
 pub mod transformation;
 pub mod validator_agent;
 
+#[cfg(test)]
+use ato_portable_validation::validated_model_sets;
 pub use ato_portable_validation::{
     APPLICATION_SCHEMA, APPLICATION_V2_SCHEMA, ApplicationBindingV1, ApplicationSurfaceV1,
     ApplicationSurfaceV2, ApplicationV1, ApplicationV2, MAX_NATIVE_ARTIFACT_BYTES,
@@ -75,10 +76,6 @@ pub use ato_portable_validation::{
     OCI_PROTOCOL, OCI_USER_RUNTIME, OCI_WORKING_DIR_RUNTIME, OCI_WORKSPACE_MOUNT_RUNTIME,
     PORTABLE_TREE_SCHEMA, PORTABLE_TREE_V2_SCHEMA, PYTHON_RUNTIME, PortableApplicationError,
     PortableTreeEntryV1, PortableTreeV1,
-};
-pub(crate) use ato_portable_validation::{
-    parse_ref, portable_reference_registry, profile, structured, validate_bundle_closure,
-    validate_selected_derivation,
 };
 /// The route-profile vocabulary and validators moved to ato-portable-validation;
 /// these re-exports keep every historical path working.
@@ -90,11 +87,12 @@ pub use ato_portable_validation::{
     binding_environment_name,
 };
 pub(crate) use ato_portable_validation::{
+    parse_ref, portable_reference_registry, profile, structured, validate_bundle_closure,
+    validate_selected_derivation,
+};
+pub(crate) use ato_portable_validation::{
     portable_media_type, validate_application_bindings, workspace_input,
 };
-#[cfg(test)]
-use ato_portable_validation::validated_model_sets;
-
 
 /// The Run plan of a validated route: what its Run verifies and restores.
 ///
@@ -155,7 +153,6 @@ impl ValidatedPortableApplicationExt for ValidatedPortableApplication {
         }
     }
 }
-
 
 #[derive(Debug, Clone)]
 pub struct PortableHttpRequirementSpec {
@@ -352,7 +349,6 @@ pub fn oci_images(route: &ValidatedPortableApplication) -> Vec<(String, String)>
         .collect()
 }
 
-
 /// Validate supplied Binding IDs and values before asking for any missing ones.
 pub fn validate_supplied_application_bindings(
     application: &ValidatedApplication,
@@ -539,8 +535,6 @@ pub fn validate_bundle_for_derivation(
     }
     validate_selected_derivation(bundle, derivation_ref)
 }
-
-
 
 /// Deterministically forms a portable static application from the existing
 /// `ato.capsule/1` authoring grammar. `capsule.toml` is authoring input, not a
@@ -1916,7 +1910,6 @@ pub fn verify_materialized_tree(
     Ok(())
 }
 
-
 /// The serving profile of a Derivation that needs no bundle object to decide.
 ///
 /// Kept as the bundle-free entry point so existing profile tests (and any
@@ -1943,7 +1936,6 @@ fn validate_initial_route(
     }
     ato_portable_validation::validate_route_profile(contract, application, derivation, false)
 }
-
 
 enum ObjectToEncode {
     Structured { schema: String, bytes: Vec<u8> },
@@ -2202,7 +2194,6 @@ fn collect_materialized_files(root: &Path) -> Result<BTreeSet<String>, PortableA
 fn read(path: PathBuf) -> Result<Vec<u8>, PortableApplicationError> {
     fs::read(&path).map_err(|source| PortableApplicationError::Io { path, source })
 }
-
 
 #[cfg(test)]
 mod tests {

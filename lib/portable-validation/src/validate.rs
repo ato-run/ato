@@ -12,13 +12,13 @@ use ato_portable_bundle::{
 use serde::de::DeserializeOwned;
 
 use crate::error::PortableApplicationError;
+use crate::oci_archive;
+use crate::registry::portable_reference_registry;
 use crate::route::{
     PortableRealizationKind, ValidatedPortableApplication, validate_initial_route_with_bundle,
     validate_runtime_policy, validate_static_http_paths, validate_tree, validated_application,
     validated_model_sets, validated_scenarios, workspace_input,
 };
-use crate::oci_archive;
-use crate::registry::portable_reference_registry;
 use crate::snapshot::{
     INSTANCE_SNAPSHOT_SCHEMA, InstanceSnapshotV1, validate_asset_bindings, validate_snapshot,
     validate_snapshot_resource_bytes,

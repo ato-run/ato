@@ -8,7 +8,7 @@ use std::path::Path;
 
 use ato_computation::ContentRef;
 use ato_formation::authoring::{
-    BoundContract, BoundDerivation, BoundInput, BROWSER_PROTOCOL, EffectClass,
+    BROWSER_PROTOCOL, BoundContract, BoundDerivation, BoundInput, EffectClass,
     HTTP_CONTRACT_VERIFIER, HTTP_PROTOCOL, INSTANCE_SNAPSHOT_CONTRACT_VERIFIER, PROCESS_PROTOCOL,
     SCENARIO_CONTRACT_VERIFIER, STATE_FILESYSTEM_PROTOCOL, StateAccess, TCP_EGRESS_PROTOCOL,
     TCP_PROTOCOL, TERMINAL_CONTRACT_VERIFIER, TLS_CONTRACT_VERIFIER, WORKSPACE_CONTRACT_VERIFIER,
@@ -22,11 +22,10 @@ use ato_portable_route::{OciUser, media_type_for, validate_relative_path};
 
 use crate::{
     APPLICATION_SCHEMA, APPLICATION_V2_SCHEMA, ApplicationBindingV1, ApplicationV1, ApplicationV2,
-    MAX_NATIVE_ARTIFACT_BYTES,
-    MAX_NATIVE_PORTS, NATIVE_PROTOCOL, OCI_CPU_MILLIS_RUNTIME, OCI_ENTRYPOINT_RUNTIME,
-    OCI_IMAGE_RUNTIME, OCI_MEMORY_BYTES_RUNTIME, OCI_PIDS_LIMIT_RUNTIME, OCI_PLATFORM_RUNTIME,
-    OCI_PROTOCOL, OCI_USER_RUNTIME, OCI_WORKING_DIR_RUNTIME, OCI_WORKSPACE_MOUNT_RUNTIME,
-    PORTABLE_TREE_V2_SCHEMA, PYTHON_RUNTIME, PortableApplicationError,
+    MAX_NATIVE_ARTIFACT_BYTES, MAX_NATIVE_PORTS, NATIVE_PROTOCOL, OCI_CPU_MILLIS_RUNTIME,
+    OCI_ENTRYPOINT_RUNTIME, OCI_IMAGE_RUNTIME, OCI_MEMORY_BYTES_RUNTIME, OCI_PIDS_LIMIT_RUNTIME,
+    OCI_PLATFORM_RUNTIME, OCI_PROTOCOL, OCI_USER_RUNTIME, OCI_WORKING_DIR_RUNTIME,
+    OCI_WORKSPACE_MOUNT_RUNTIME, PORTABLE_TREE_V2_SCHEMA, PYTHON_RUNTIME, PortableApplicationError,
     PortableTreeV1, parse_ref, profile, structured,
 };
 
@@ -1654,7 +1653,8 @@ fn validate_oci_service_group(
             .runtimes
             .get(ato_portable_route::oci_component_inputs::OCI_INPUT_IDS_RUNTIME)
         {
-            let ids = ato_portable_route::oci_component_inputs::parse_input_ids(raw).map_err(profile)?;
+            let ids =
+                ato_portable_route::oci_component_inputs::parse_input_ids(raw).map_err(profile)?;
             let projected_names = ids
                 .iter()
                 .map(|id| ato_portable_route::oci_component_inputs::input_env_name(id))
@@ -1997,7 +1997,9 @@ pub fn portable_media_type(
 /// The refusal code is the first token of the message on purpose: the
 /// validator agent classifies by message, and a reporting path must be able
 /// to say "this bundle pins an affected Node" instead of "unknown failure".
-pub(crate) fn validate_runtime_policy(derivation: &BoundDerivation) -> Result<(), PortableApplicationError> {
+pub(crate) fn validate_runtime_policy(
+    derivation: &BoundDerivation,
+) -> Result<(), PortableApplicationError> {
     ato_formation::runtime_policy::derivation_runtime_policy(derivation)
         .map_err(|refusal| profile(format!("{}: {}", refusal.code, refusal.message)))
 }
