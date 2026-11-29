@@ -2,10 +2,9 @@
 //!
 //! The module decodes the bundle with ato-portable-bundle, checks the declared
 //! Contract and Derivation content addresses, verifies every embedded OCI
-//! archive, and runs the bundle-level closure validation with
-//! ato-portable-validation. The route-profile check is not implemented yet, so
-//! "complete" stays false. No process, filesystem, network or runtime is linked
-//! into this crate.
+//! archive, and runs the bundle-level closure and per-Derivation route-profile
+//! validation with ato-portable-validation. No process, filesystem, network or
+//! runtime is linked into this crate.
 
 use ato_computation::ContentRef;
 use ato_formation::authoring::{
@@ -18,6 +17,7 @@ use ato_portable_bundle::{
 };
 use ato_portable_validation::{
     PortableApplicationError, oci_archive::verify_oci_archive, validate_bundle_closure,
+    validate_selected_derivation,
 };
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -216,10 +216,23 @@ pub fn inspect(bytes: &[u8]) -> Inspection {
     // CLI, this runs it again rather than special-casing the browser's order.
     if let Err(error) = validate_bundle_closure(&bundle) {
         checks.closure = CheckStatus::Fail;
-        let rejected = CheckFailure::new(closure_error_code(&error), error.to_string());
+        let rejected = CheckFailure::new(validation_error_code(&error), error.to_string());
         return failed_inspection(&bundle_sha256, checks, fields, rejected);
     }
     checks.closure = CheckStatus::Pass;
+
+    // The CLI's per-Derivation route-profile check: the declared serving shape
+    // of every index.derivations entry, through the same function
+    // validate_all_derivations maps over. An entry an earlier check already
+    // covered is still validated here, exactly as a Run validates it.
+    for reference in &bundle.index.derivations {
+        if let Err(error) = validate_selected_derivation(&bundle, reference) {
+            checks.route_profile = CheckStatus::Fail;
+            let rejected = CheckFailure::new(validation_error_code(&error), error.to_string());
+            return failed_inspection(&bundle_sha256, checks, fields, rejected);
+        }
+    }
+    checks.route_profile = CheckStatus::Pass;
 
     let archive_reports = archives
         .iter()
@@ -527,8 +540,9 @@ fn application_projection(bundle: &PortableApplicationBundle) -> Value {
     Value::Object(application)
 }
 
-/// Stable short codes for the closure validator's error variants.
-fn closure_error_code(error: &PortableApplicationError) -> &'static str {
+/// Stable short codes for the portable validator's error variants. The
+/// closure and route-profile checks read the same error type.
+fn validation_error_code(error: &PortableApplicationError) -> &'static str {
     match error {
         PortableApplicationError::Bundle(error) => format_error_code(error),
         PortableApplicationError::Io { .. } => "io",
