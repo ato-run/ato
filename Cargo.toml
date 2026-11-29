@@ -44,6 +44,7 @@ members = [
     "tools/snapshot-builder",
     "tools/arch-check",
     "tools/cert-export",
+    "tools/capsule-browser",
     "tools/receipt-authority",
     "tools/runtime-image-ledger",
     "lib/ipc",

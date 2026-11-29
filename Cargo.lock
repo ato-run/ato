@@ -283,6 +283,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "ato-capsule-browser"
+version = "0.1.0"
+dependencies = [
+ "ato-computation",
+ "ato-formation",
+ "ato-portable-application",
+ "ato-portable-bundle",
+ "ato-portable-validation",
+ "base64 0.22.1",
+ "serde",
+ "serde_jcs",
+ "serde_json",
+ "sha2",
+ "tar",
+ "tempfile",
+]
+
+[[package]]
 name = "ato-cert-export"
 version = "0.1.0"
 dependencies = [
