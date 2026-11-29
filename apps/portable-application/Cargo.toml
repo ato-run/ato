@@ -25,6 +25,7 @@ ato-formation = { path = "../../lib/formation", version = "0.1.0" }
 ato-ipc = { path = "../../lib/ipc", version = "0.1.0" }
 ato-materializer-static-web = { path = "../../extensions/materializers/static-web", version = "0.1.0" }
 ato-objects = { path = "../../lib/objects", version = "0.1.0" }
+ato-portable-validation = { path = "../../lib/portable-validation", version = "0.1.0" }
 ato-pty-host = { path = "../../lib/pty-host", version = "0.1.0" }
 ato-sandbox = { path = "../../lib/sandbox", version = "0.1.0" }
 ato-runtime-attempt = { path = "../../lib/runtime-attempt", version = "0.1.0" }

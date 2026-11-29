@@ -51,7 +51,9 @@ mod native_surface_tests;
 mod native_terminal_authoring_tests;
 #[cfg(test)]
 mod native_terminal_tests;
-pub mod oci_archive;
+/// The verifier is wasm-clean in `ato-portable-validation`; the historical
+/// module path stays a re-export so every caller keeps its imports.
+pub use ato_portable_validation::oci_archive;
 pub mod portability_export;
 pub mod portability_plan;
 pub mod portable_run;

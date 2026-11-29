@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Cursor, Read};
 
 use anyhow::{Context, Result, ensure};
-use ato_objects::PortableOciArchive;
+use ato_portable_bundle::PortableOciArchive;
 use base64::Engine;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -23,13 +23,13 @@ pub struct ValidatedOciArchive {
 
 /// One tar member as seen by a single streaming pass: its size, its content
 /// digest and, for small members, its bytes (index, manifests, configs).
-pub(crate) struct Member {
+pub struct Member {
     pub size: u64,
     pub digest: String,
     pub bytes: Option<Vec<u8>>,
 }
 
-pub(crate) struct ScanLimits {
+pub struct ScanLimits {
     pub max_members: usize,
     pub max_member_bytes: u64,
     pub max_total_bytes: u64,
@@ -41,7 +41,7 @@ pub(crate) struct ScanLimits {
 /// layout's own names or `blobs/sha256/<hex>` are accepted; links, devices,
 /// other directories and a repeated member name are refused, so no later
 /// entry can replace one that was already checked.
-pub(crate) fn scan_members(
+pub fn scan_members(
     reader: impl Read,
     limits: &ScanLimits,
 ) -> Result<BTreeMap<String, Member>> {
@@ -122,7 +122,7 @@ pub(crate) fn scan_members(
     Ok(members)
 }
 
-pub(crate) fn member_json(
+pub fn member_json(
     members: &BTreeMap<String, Member>,
     path: &str,
     what: &str,
@@ -366,7 +366,7 @@ fn select_platform(
 /// The one descriptor of an image index for `platform` (`os/arch`; arm64
 /// may carry variant v8). Attestation manifests (`unknown/unknown`) never
 /// match; zero or several matches are refused.
-pub(crate) fn platform_descriptor<'a>(index: &'a Value, platform: &str) -> Result<&'a Value> {
+pub fn platform_descriptor<'a>(index: &'a Value, platform: &str) -> Result<&'a Value> {
     let (os, architecture) = platform.split_once('/').context("platform os/arch")?;
     let matches = index["manifests"]
         .as_array()
@@ -409,7 +409,7 @@ fn checked_descriptor(descriptor: &Value, members: &BTreeMap<String, Member>) ->
     Ok(reference.to_owned())
 }
 
-pub(crate) fn blob_path(reference: &str) -> Result<String> {
+pub fn blob_path(reference: &str) -> Result<String> {
     let digest = reference
         .strip_prefix("sha256:")
         .context("OCI descriptor is not SHA-256")?;

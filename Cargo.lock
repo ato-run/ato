@@ -786,6 +786,7 @@ dependencies = [
  "ato-ipc",
  "ato-materializer-static-web",
  "ato-objects",
+ "ato-portable-validation",
  "ato-pty-host",
  "ato-runtime-attempt",
  "ato-sandbox",
@@ -816,6 +817,18 @@ dependencies = [
  "serde_json",
  "sha2",
  "thiserror 2.0.18",
+]
+
+[[package]]
+name = "ato-portable-validation"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "ato-portable-bundle",
+ "base64 0.22.1",
+ "serde_json",
+ "sha2",
+ "tar",
 ]
 
 [[package]]
