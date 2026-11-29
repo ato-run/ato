@@ -1,7 +1,10 @@
 //! Native tests for the browser ABI's inspection report.
 //!
 //! Each case is also run through `ato_portable_application::validate_bytes_all`
-//! so the browser verdict and the CLI validator cannot drift silently.
+//! so the browser verdict and the CLI validator cannot drift silently on
+//! acceptance. The route-profile check is not run yet, so a bundle the CLI
+//! accepts still reports `complete: false`; the agreement asserted here is
+//! `Ok == ok` until that check moves.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -14,7 +17,8 @@ use ato_portable_application::{
     validate_bytes_all,
 };
 use ato_portable_bundle::{
-    PortableApplicationBundle, PortableDependencyProfile, PortableOciArchive,
+    PortableApplicationBundle, PortableBundleObjectDescriptor, PortableBundleObjectKind,
+    PortableBundlePayload, PortableDependencyProfile, PortableOciArchive,
     decode_portable_application_bundle,
 };
 use base64::Engine;
@@ -188,7 +192,7 @@ fn expected_checks(failed: Option<&str>) -> Value {
             Some(failed_index) if index < failed_index => "pass",
             Some(failed_index) if index == failed_index => "fail",
             Some(_) => "not_run",
-            None if index < 4 => "pass",
+            None if index < 5 => "pass",
             None => "not_run",
         };
         checks.insert((*check).to_owned(), json!(status));
@@ -258,6 +262,73 @@ fn altered_archive(bytes: &[u8]) -> Vec<u8> {
         .expect("the config blob is a member of the archive");
     tar[position] ^= 0x01;
     archive.bytes = base64::engine::general_purpose::STANDARD.encode(tar);
+    mutated(bundle)
+}
+
+/// Add a canonical blob that no root or extractor can reach: the bundle is
+/// still shape-valid and every declared digest is correct.
+fn unreferenced_object(bytes: &[u8]) -> Vec<u8> {
+    let mut bundle = decode_portable_application_bundle(bytes).unwrap();
+    let content = b"unreferenced payload".to_vec();
+    let reference = sha256(&content);
+    bundle.index.objects.push(PortableBundleObjectDescriptor {
+        reference: reference.clone(),
+        kind: PortableBundleObjectKind::Blob,
+        schema: None,
+        size: content.len() as u64,
+    });
+    bundle.payloads.push(PortableBundlePayload {
+        reference,
+        bytes: base64::engine::general_purpose::STANDARD.encode(content),
+    });
+    mutated(bundle)
+}
+
+/// Remove the workspace blob the portable tree names: every remaining object
+/// keeps its digest, but the closure can no longer resolve the tree's entry.
+fn missing_closure_object(bytes: &[u8]) -> Vec<u8> {
+    let mut bundle = decode_portable_application_bundle(bytes).unwrap();
+    let position = bundle
+        .index
+        .objects
+        .iter()
+        .position(|descriptor| descriptor.kind == PortableBundleObjectKind::Blob)
+        .expect("the workspace tree names at least one blob");
+    let reference = bundle.index.objects.remove(position).reference;
+    bundle
+        .payloads
+        .retain(|payload| payload.reference != reference);
+    mutated(bundle)
+}
+
+/// Change the Derivation's declared platform and re-mint its digest, so the
+/// Derivation stays canonical while disagreeing with the embedded archive.
+fn wrong_archive_platform(bytes: &[u8]) -> Vec<u8> {
+    let mut bundle = decode_portable_application_bundle(bytes).unwrap();
+    let derivation_ref = bundle.index.derivations[0].clone();
+    let payload = bundle
+        .payloads
+        .iter_mut()
+        .find(|payload| payload.reference == derivation_ref)
+        .expect("the indexed derivation is a payload");
+    let content = base64::engine::general_purpose::STANDARD
+        .decode(&payload.bytes)
+        .unwrap();
+    let mut value: Value = serde_json::from_slice(&content).unwrap();
+    value["runtimes"]["oci.platform"] = json!("linux/arm64");
+    let content = serde_jcs::to_vec(&value).unwrap();
+    let reference = sha256(&content);
+    payload.reference = reference.clone();
+    payload.bytes = base64::engine::general_purpose::STANDARD.encode(&content);
+    let descriptor = bundle
+        .index
+        .objects
+        .iter_mut()
+        .find(|descriptor| descriptor.reference == derivation_ref)
+        .expect("the derivation descriptor is declared");
+    descriptor.reference = reference.clone();
+    descriptor.size = content.len() as u64;
+    bundle.index.derivations[0] = reference;
     mutated(bundle)
 }
 
@@ -442,4 +513,39 @@ fn a_v2_document_fails_the_format_check_with_a_named_code() {
     assert_eq!(report["error"]["code"], json!("unsupported_bundle_version"));
     assert!(inspection.archives.is_empty());
     assert!(validate_bytes_all(&bytes).is_err());
+}
+#[test]
+fn an_unreferenced_object_fails_the_closure_check() {
+    let (bytes, _) = valid_bundle();
+    let tampered = unreferenced_object(&bytes);
+    let inspection = inspect(&tampered);
+    assert_eq!(inspection.report["error"]["check"], json!("closure"));
+    assert_eq!(
+        inspection.report["error"]["code"],
+        json!("unreachable_object")
+    );
+    assert_failed(&tampered, "closure");
+}
+
+#[test]
+fn a_missing_closure_object_fails_the_closure_check() {
+    let (bytes, _) = valid_bundle();
+    let tampered = missing_closure_object(&bytes);
+    let inspection = inspect(&tampered);
+    assert_eq!(inspection.report["error"]["check"], json!("closure"));
+    assert_eq!(
+        inspection.report["error"]["code"],
+        json!("incomplete_closure")
+    );
+    assert_failed(&tampered, "closure");
+}
+
+#[test]
+fn an_archive_platform_that_disagrees_with_the_derivation_fails_the_closure_check() {
+    let (bytes, _) = valid_bundle();
+    let tampered = wrong_archive_platform(&bytes);
+    let inspection = inspect(&tampered);
+    assert_eq!(inspection.report["error"]["check"], json!("closure"));
+    assert_eq!(inspection.report["error"]["code"], json!("profile"));
+    assert_failed(&tampered, "closure");
 }
