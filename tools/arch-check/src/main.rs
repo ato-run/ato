@@ -104,17 +104,17 @@ fn allowed(source: &str, target: &str) -> bool {
         "objects" => matches!(target, "computation" | "portable"),
         "kernel" => matches!(target, "computation" | "objects"),
         "compose" => matches!(target, "computation" | "kernel" | "objects"),
-        "ipc" => target == "computation",
+        "ipc" => matches!(target, "computation" | "portable"),
         "adapter-api" => matches!(target, "computation" | "objects"),
         "materializer-api" => matches!(target, "adapter-api" | "computation" | "objects"),
         "player" => matches!(target, "adapter-api" | "objects"),
         "adapter" => matches!(
             target,
-            "adapter-api" | "computation" | "objects" | "ipc" | "record-writer"
+            "adapter-api" | "computation" | "objects" | "ipc" | "portable" | "record-writer"
         ),
         "materializer" => matches!(
             target,
-            "adapter-api" | "materializer-api" | "computation" | "objects"
+            "adapter-api" | "materializer-api" | "computation" | "objects" | "portable"
         ),
         "record-writer" => matches!(target, "adapter-api" | "computation" | "objects"),
         "contract-verifier" => matches!(target, "materializer-api" | "computation" | "objects"),
@@ -122,6 +122,11 @@ fn allowed(source: &str, target: &str) -> bool {
         // for wasm32, so it reads identity and formation values without
         // reaching persistence, adapters, materializers, runtime or an app.
         // `objects` embeds the transport reader as the portable v3/v4 format.
+        // The ipc, adapter and materializer layers may depend on it because
+        // the same code checks the declared route shape before a Run in the
+        // browser and again at admission; they re-export that vocabulary, so
+        // there is one implementation and no layer above it is reached from
+        // here.
         "portable" => matches!(target, "computation" | "lib" | "portable"),
         "planner" => matches!(
             target,
