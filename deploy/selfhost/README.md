@@ -13,10 +13,10 @@ WebとAPIは、Runnerの登録前、またはRunnerを止めた状態でも起�
 
 ## ビルドと初回起動
 
-Linux、Docker Engine、Docker Compose v2.17.0以上（`depends_on` の `restart`）、Git、OpenSSL、Bashが必要です。Composeの操作は必ず `./stack` を通します。Runnerを動かすユーザーにはRustのリポジトリ指定toolchain、Linuxユーザー名前空間・bubblewrap、必要なOCI実行環境を用意します。API/PWAの現在のソースを取得するにはそれぞれのリポジトリへのアクセス権が必要です。
+Linux、Docker Engine、Docker Compose v2.17.0以上（`depends_on` の `restart`）、Git、OpenSSL、Bashが必要です。Composeの操作は必ず `./stack` を通します。Runnerを動かすユーザーにはRustのリポジトリ指定toolchain、Linuxユーザー名前空間・bubblewrap、必要なOCI実行環境を用意します。
 
-1. `ato`、`ato-api`、`ato-pwa` を同じ親ディレクトリにクローンします。各クローンが、この配布に同梱された [versions.env](versions.env) のコミットを保持していることを確認してください。Runnerとvalidatorはどちらも `ato` からビルドし、実機で検証する組み合わせのコミットを個別に固定します。以前のmanifestで `ATO_VALIDATOR_REV` を省略した場合はRunnerと同じコミットを使用します。
-2. `ato/deploy/selfhost/` で次を実行します。ソースの場所が異なる場合は `./prepare.sh /path/to/ato-api /path/to/ato-pwa` と指定します。
+1. `ato`、[`api`](https://github.com/ato-run/api)、[`pwa`](https://github.com/ato-run/pwa) を同じ親ディレクトリにクローンします。APIとwebのソースは open-source source tree です。ルートの `OSS_EXPORT.json` がschemaとmanifest digestを記録します。ソースは、公開リポジトリの固定したコミットのcheckout、または固定したmanifest digestのexport済みディレクトリを使います。[versions.env](versions.env) の `ATO_API_REV`、`ATO_PWA_REV` は、この配布を検証したopen-source source treeを指します。Runnerとvalidatorはどちらも `ato` からビルドし、実機で検証する組み合わせのコミットを個別に固定します。以前のmanifestで `ATO_VALIDATOR_REV` を省略した場合はRunnerと同じコミットを使用します。
+2. `ato/deploy/selfhost/` で次を実行します。ソースの場所が異なる場合は `./prepare.sh /path/to/api /path/to/pwa` と指定します。`./prepare.sh` は各ソースの `OSS_EXPORT.json` とmanifestを検証し、それ以外のソース（非公開リポジトリのcheckoutなど）を拒否します。
 
    ```sh
    cp .env.example .env
@@ -24,7 +24,9 @@ Linux、Docker Engine、Docker Compose v2.17.0以上（`depends_on` の `restart
    ./stack build
    ```
 
-   初回ビルドにはコンテナ・npm・Cargoの依存が必要です。`./prepare.sh` は指定コミットのGitオブジェクトだけを取り出し、validatorのトークンを初回に生成します。
+   初回ビルドにはコンテナ・npm・Cargoの依存が必要です。`./prepare.sh` は固定したソースを取り出し、`OSS_EXPORT.json` のmanifestを検証してから `.tmp/src/` に置き、validatorのトークンを初回に生成します。
+
+   ソースツリーを単体で確認するには `./verify-oss-tree.sh <ディレクトリ>` を実行します。成功するとmanifest digestを表示し、`OSS_EXPORT.json` の `manifest_sha256` と一致しない場合は終了コード1で失敗します。固定したdigestとの一致も確認する場合は `./verify-oss-tree.sh <ディレクトリ> <digest>` と指定します。
 
    外部ネットワークのないゲストでは、ビルド端末でゲストのCPU向けに上記3つのイメージを作成し、`docker image save` で移送します。ゲストには同じ配布ディレクトリ、固定したRunnerバイナリ、Mailが指定するdigestのOCIイメージも用意し、Composeの3つのイメージを `docker image load` してください。ゲストでは次の手順から開始できます。`./start.sh` がローカルの秘密を初期化し、読み込み済みのイメージを起動します。
 
@@ -65,6 +67,17 @@ Linux、Docker Engine、Docker Compose v2.17.0以上（`depends_on` の `restart
 ```
 
 `./stack ps` で `api` と `validator` が `healthy` であることを確認します。イメージが変わったサービスだけが作り直されます。APIを作り直してもRunnerと実行中のRunは止まりません。
+
+APIが `Coordinator schema differs from this release; run "migrate-schema" on the host` と出して起動しない場合は、データベースの形式がこのリリースと異なります。APIを止めてから移行します。
+
+```sh
+./stack stop api
+./stack run --rm --no-deps -T api migrate-schema --dry-run
+./stack run --rm --no-deps -T api migrate-schema
+./start.sh
+```
+
+`--dry-run` は確認だけを行い、何も変更しません。移行は、このリリースの表・索引・トリガーがすべて同じ定義で既に存在する場合だけ進みます。先にデータディレクトリへ `coordinator.pre-migrate-<旧ハッシュの先頭8文字>.sqlite` を作成し、データは削除しません。以前のリリースが作った不要な表は残ります。元に戻すには、APIを止め、このバックアップを `coordinator.sqlite` に戻して以前のリリースを起動します。
 
 validatorはAPIコンテナのネットワーク名前空間に入って動作します。APIコンテナが再起動または作り直されると、その名前空間は新しいものに替わります。古い名前空間に残ったvalidatorは `running` と表示されたまま検証用listenerに到達できず、検証ジョブを取得しません。配布は次の3つでvalidatorを追従させます。
 
