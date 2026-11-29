@@ -18,7 +18,7 @@ pub fn is_input_id(id: &str) -> bool {
 }
 
 /// Missing remains None; an explicit null is not an assignment.
-pub(crate) fn deserialize_input_ids<'de, D>(
+pub fn deserialize_input_ids<'de, D>(
     deserializer: D,
 ) -> Result<Option<Vec<String>>, D::Error>
 where

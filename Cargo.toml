@@ -50,6 +50,7 @@ members = [
     "lib/ipc",
     "lib/host-control",
     "lib/portable-bundle",
+    "lib/portable-route",
     "lib/portable-validation",
     "services/netd",
     "services/capsulehub",

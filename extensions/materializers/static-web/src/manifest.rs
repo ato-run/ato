@@ -10,7 +10,6 @@ use std::net::IpAddr;
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
-use unicode_normalization::UnicodeNormalization;
 use url::Url;
 
 /// Schema tag shared with the static-content Worker.
@@ -164,19 +163,15 @@ impl StaticWebManifestV1 {
     }
 }
 
-pub fn validate_relative_path(path: &str) -> Result<(), StaticWebManifestError> {
-    if path.is_empty()
-        || path.starts_with('/')
-        || path.contains('\\')
-        || path.contains('\0')
-        || path != path.nfc().collect::<String>()
-        || path
-            .split('/')
-            .any(|segment| segment.is_empty() || segment == "." || segment == "..")
-    {
-        return Err(StaticWebManifestError::InvalidPath(path.to_owned()));
+/// The historical path of the rule: the implementation lives in
+/// ato-portable-route with the media-type table the portable tree validator
+/// uses, so a tree entry and a Static Web manifest file are judged once.
+pub use ato_portable_route::validate_relative_path;
+
+impl From<ato_portable_route::InvalidRelativePath> for StaticWebManifestError {
+    fn from(error: ato_portable_route::InvalidRelativePath) -> Self {
+        Self::InvalidPath(error.0)
     }
-    Ok(())
 }
 
 pub fn is_allowed_media_type(media_type: &str) -> bool {
@@ -437,22 +432,6 @@ mod tests {
             "https://user@api.example.com",
         ] {
             assert!(validate_connect_source(value).is_err(), "{value}");
-        }
-    }
-
-    #[test]
-    fn rejects_unsafe_or_non_normalized_paths() {
-        for path in [
-            "",
-            "/index.html",
-            "assets\\app.js",
-            "assets/../app.js",
-            "assets//app.js",
-            "./index.html",
-            "cafe\u{301}.txt",
-            "nul\0.txt",
-        ] {
-            assert!(validate_relative_path(path).is_err(), "{path:?}");
         }
     }
 

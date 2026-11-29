@@ -205,6 +205,7 @@ name = "ato-adapter-oci"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "ato-portable-route",
  "rustix",
  "serde",
  "serde_json",
@@ -589,6 +590,7 @@ dependencies = [
 name = "ato-ipc"
 version = "0.1.0"
 dependencies = [
+ "ato-portable-route",
  "dirs",
  "hex",
  "serde",
@@ -711,6 +713,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "ato-materializer-browser",
+ "ato-portable-route",
  "data-encoding",
  "hex",
  "serde",
@@ -835,6 +838,17 @@ dependencies = [
  "serde_json",
  "sha2",
  "thiserror 2.0.18",
+]
+
+[[package]]
+name = "ato-portable-route"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.18",
+ "unicode-normalization",
 ]
 
 [[package]]
