@@ -1,14 +1,16 @@
-//! One Rust authority for the `ato.portable-application/1` bundle profile.
+//! One Rust authority for the ato.portable-application/1 bundle profile.
 //!
 //! The CLI and hosted validator both call this crate. TypeScript transports
 //! bytes and renders reports; it does not reinterpret Contract semantics.
+//!
+//! The pure format and closure validation lives in ato-portable-validation;
+//! this crate re-exports every moved item at its historical path.
 
 #![forbid(unsafe_code)]
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 use ato_computation::ContentRef;
 use ato_formation::authoring::{
@@ -29,19 +31,19 @@ use ato_materializer_static_web::{media_type_for, validate_relative_path};
 use ato_objects::{
     PORTABLE_APPLICATION_BUNDLE_VERSION, PORTABLE_APPLICATION_PROFILE, PortableApplicationBundle,
     PortableBundleError, PortableBundleIndex, PortableBundleObjectDescriptor,
-    PortableBundleObjectKind, PortableBundlePayload, PortableReferenceExtractor,
-    PortableReferenceRegistry, decode_portable_application_bundle,
-    encode_portable_application_bundle, validate_portable_application_closure,
+    PortableBundleObjectKind, PortableBundlePayload, decode_portable_application_bundle,
+    encode_portable_application_bundle,
 };
 use base64::Engine;
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde::Serialize;
 use sha2::{Digest, Sha256};
-use thiserror::Error;
 
 pub mod dependency_transport;
 pub mod hosted_export;
 pub mod instance_snapshot;
 pub mod local_instance;
+use instance_snapshot::{INSTANCE_SNAPSHOT_SCHEMA, InstanceSnapshotV1};
+
 pub(crate) mod native_desktop;
 #[cfg(test)]
 mod native_desktop_tests;
@@ -51,7 +53,7 @@ mod native_surface_tests;
 mod native_terminal_authoring_tests;
 #[cfg(test)]
 mod native_terminal_tests;
-/// The verifier is wasm-clean in `ato-portable-validation`; the historical
+/// The verifier is wasm-clean in ato-portable-validation; the historical
 /// module path stays a re-export so every caller keeps its imports.
 pub use ato_portable_validation::oci_archive;
 pub mod portability_export;
@@ -63,131 +65,18 @@ pub mod state_continuity;
 pub mod transformation;
 pub mod validator_agent;
 
-use instance_snapshot::{
-    INSTANCE_SNAPSHOT_SCHEMA, InstanceSnapshotV1, validate_asset_bindings, validate_snapshot,
-    validate_snapshot_resource_bytes,
+pub use ato_portable_validation::{
+    APPLICATION_SCHEMA, APPLICATION_V2_SCHEMA, ApplicationBindingV1, ApplicationSurfaceV1,
+    ApplicationSurfaceV2, ApplicationV1, ApplicationV2, MAX_NATIVE_ARTIFACT_BYTES,
+    MAX_NATIVE_PORTS, NATIVE_PROTOCOL, OCI_CPU_MILLIS_RUNTIME, OCI_ENTRYPOINT_RUNTIME,
+    OCI_IMAGE_RUNTIME, OCI_MEMORY_BYTES_RUNTIME, OCI_PIDS_LIMIT_RUNTIME, OCI_PLATFORM_RUNTIME,
+    OCI_PROTOCOL, OCI_USER_RUNTIME, OCI_WORKING_DIR_RUNTIME, OCI_WORKSPACE_MOUNT_RUNTIME,
+    PORTABLE_TREE_SCHEMA, PORTABLE_TREE_V2_SCHEMA, PYTHON_RUNTIME, PortableApplicationError,
+    PortableTreeEntryV1, PortableTreeV1,
 };
-
-pub const APPLICATION_SCHEMA: &str = "ato.application/1";
-pub const APPLICATION_V2_SCHEMA: &str = "ato.application/2";
-pub const PORTABLE_TREE_SCHEMA: &str = "ato.portable-tree/1";
-pub const PORTABLE_TREE_V2_SCHEMA: &str = "ato.portable-tree/2";
-pub const OCI_PROTOCOL: &str = "ato.oci@1";
-/// The one serving step protocol of a native desktop Derivation. Its facts
-/// live in the step's `runtimes` map (see `ato_formation::native_desktop`); it
-/// adds no field to `BoundStep`, so every earlier Derivation keeps its bytes.
-pub const NATIVE_PROTOCOL: &str = ato_formation::native_desktop::NATIVE_PROTOCOL;
-/// Largest artifact blob a native route may add to the bundle closure.
-pub const MAX_NATIVE_ARTIFACT_BYTES: u64 = ato_formation::native_desktop::MAX_NATIVE_ARTIFACT_BYTES;
-/// Logical ports one native serving step may expose.
-pub const MAX_NATIVE_PORTS: usize = 8;
-
-pub const PYTHON_RUNTIME: &str = "python";
-pub const OCI_IMAGE_RUNTIME: &str = "oci.image";
-pub const OCI_PLATFORM_RUNTIME: &str = "oci.platform";
-pub const OCI_USER_RUNTIME: &str = "oci.user";
-pub const OCI_MEMORY_BYTES_RUNTIME: &str = "oci.memory_bytes";
-pub const OCI_CPU_MILLIS_RUNTIME: &str = "oci.cpu_limit_millis";
-pub const OCI_PIDS_LIMIT_RUNTIME: &str = "oci.pids_limit";
-/// Optional immutable executable override for OCI images whose configured
-/// ENTRYPOINT is relative to the image working directory. The Runner owns the
-/// override; workloads still receive no Docker control surface.
-pub const OCI_ENTRYPOINT_RUNTIME: &str = "oci.entrypoint";
-/// Optional read-only mount target for the materialized workspace. Omitting
-/// this key preserves the original `/app` target and existing DerivationRefs.
-pub const OCI_WORKSPACE_MOUNT_RUNTIME: &str = "oci.workspace_mount";
-/// Optional container working directory for the single-container route, taken
-/// from the verified image when it is not `/app`. Omitting this key preserves
-/// the original `/app` working directory and existing DerivationRefs. It is
-/// independent of the workspace mount target.
-pub const OCI_WORKING_DIR_RUNTIME: &str = "oci.working_dir";
-
-#[derive(Debug, Error)]
-pub enum PortableApplicationError {
-    #[error(transparent)]
-    Bundle(#[from] PortableBundleError),
-    #[error("portable application I/O failed at {path}: {source}")]
-    Io {
-        path: PathBuf,
-        source: std::io::Error,
-    },
-    #[error("portable application JSON failed: {0}")]
-    Json(#[from] serde_json::Error),
-    #[error("capsule.toml is invalid: {0}")]
-    CapsuleToml(String),
-    #[error("contract binding failed: {0}")]
-    Binding(String),
-    #[error("portable application profile violation: {0}")]
-    Profile(String),
-    /// A Contract-preserving transformation refused before execution. The
-    /// code is stable and user-facing; the detail names the refs involved.
-    #[error("{code}: {detail}")]
-    Transformation { code: &'static str, detail: String },
-}
-
-impl PortableApplicationError {
-    /// The stable code of a transformation refusal, when this error is one.
-    pub fn transformation_code(&self) -> Option<&'static str> {
-        match self {
-            Self::Transformation { code, .. } => Some(code),
-            _ => None,
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ApplicationV1 {
-    pub schema: String,
-    pub title: String,
-    pub surfaces: Vec<ApplicationSurfaceV1>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ApplicationSurfaceV1 {
-    pub id: String,
-    pub port: String,
-    pub artifact_ref: String,
-    pub entry: String,
-    pub spa_fallback: bool,
-}
-
-/// A logical application surface. Unlike v1 it does not claim that an HTTP
-/// endpoint is a file in a static artifact: a process or container publishes
-/// this Port only after the Runner has established it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ApplicationV2 {
-    pub schema: String,
-    pub title: String,
-    pub surfaces: Vec<ApplicationSurfaceV2>,
-    /// Logical connections the recipient must rebind for this Application.
-    /// Values are runtime inputs and are never part of this object.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub bindings: Vec<ApplicationBindingV1>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ApplicationBindingV1 {
-    pub id: String,
-    pub protocol: String,
-    pub required: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ApplicationSurfaceV2 {
-    pub id: String,
-    pub port: String,
-    #[serde(default = "default_surface_path")]
-    pub path: String,
-}
-
-fn default_surface_path() -> String {
-    "/".to_owned()
-}
+pub(crate) use ato_portable_validation::{
+    parse_ref, portable_reference_registry, profile, structured, validate_bundle_closure,
+};
 
 /// The normalized application view used after schema-specific format
 /// validation. Optional static fields are absent for a dynamic Surface.
@@ -207,22 +96,6 @@ pub struct ValidatedApplicationSurface {
     pub artifact_ref: Option<String>,
     pub entry: Option<String>,
     pub spa_fallback: Option<bool>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct PortableTreeV1 {
-    pub schema: String,
-    pub entries: Vec<PortableTreeEntryV1>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct PortableTreeEntryV1 {
-    pub path: String,
-    pub content_ref: String,
-    pub size: u64,
-    pub media_type: String,
 }
 
 #[derive(Debug, Clone)]
@@ -820,132 +693,6 @@ pub fn validate_bundle_for_derivation(
         )));
     }
     validate_selected_derivation(bundle, derivation_ref)
-}
-
-fn validate_bundle_closure(
-    bundle: &PortableApplicationBundle,
-) -> Result<(), PortableApplicationError> {
-    let registry = portable_reference_registry()?;
-    validate_portable_application_closure(bundle, &registry)?;
-    validate_instance_snapshot_binding(bundle)?;
-    if let Some(portability) = bundle.portability.as_ref() {
-        let mut oci_dependencies = BTreeMap::new();
-        for value in &bundle.index.derivations {
-            let reference = parse_ref(value, "derivation")?;
-            let derivation: BoundDerivation =
-                structured(bundle, &reference, BOUND_DERIVATION_SCHEMA)?;
-            // A single OCI route names its image route-wide; each step of a
-            // service group names its own. The platform is always shared.
-            for step in derivation
-                .steps
-                .iter()
-                .filter(|step| step.protocol == OCI_PROTOCOL)
-            {
-                let image = step
-                    .runtimes
-                    .get(OCI_IMAGE_RUNTIME)
-                    .or_else(|| derivation.runtimes.get(OCI_IMAGE_RUNTIME))
-                    .ok_or_else(|| profile("OCI derivation has no image"))?;
-                let platform = derivation
-                    .runtimes
-                    .get(OCI_PLATFORM_RUNTIME)
-                    .ok_or_else(|| profile("OCI derivation has no platform"))?;
-                oci_dependencies.insert(image.clone(), platform.clone());
-            }
-        }
-        let mut supplied = BTreeSet::new();
-        for archive in &portability.oci_archives {
-            if oci_dependencies.get(&archive.image) != Some(&archive.platform)
-                || !supplied.insert(&archive.image)
-            {
-                return Err(profile(
-                    "OCI archive is duplicate or not declared by a Derivation",
-                ));
-            }
-            oci_archive::verify_oci_archive(archive)
-                .map_err(|error| profile(format!("OCI archive verification failed: {error:#}")))?;
-        }
-        if portability.profile == ato_objects::PortableDependencyProfile::Offline
-            && supplied.len() != oci_dependencies.len()
-        {
-            return Err(profile(
-                "offline OCI bundle lacks a verified embedded image manifest/layer graph",
-            ));
-        }
-    }
-    Ok(())
-}
-
-fn validate_instance_snapshot_binding(
-    bundle: &PortableApplicationBundle,
-) -> Result<(), PortableApplicationError> {
-    let contract_ref = parse_ref(&bundle.index.root_contract_ref, "root_contract_ref")?;
-    let contract: BoundContract = structured(bundle, &contract_ref, BOUND_CONTRACT_SCHEMA)?;
-    let requirements = contract
-        .requirements
-        .iter()
-        .filter(|requirement| requirement.verifier == INSTANCE_SNAPSHOT_CONTRACT_VERIFIER)
-        .collect::<Vec<_>>();
-    let Some(reference) = bundle.index.instance_snapshot_ref.as_deref() else {
-        if requirements.is_empty() {
-            return Ok(());
-        }
-        return Err(profile(
-            "Contract observes an Instance snapshot but the v4 index names none",
-        ));
-    };
-    if bundle.index.version != ato_objects::PORTABLE_APPLICATION_BUNDLE_VERSION_V4 {
-        return Err(profile("Instance snapshots require portable bundle v4"));
-    }
-    let [requirement] = requirements.as_slice() else {
-        return Err(profile(
-            "snapshot-bearing Contract must contain exactly one Instance snapshot requirement",
-        ));
-    };
-    if requirement.digest.as_deref() != Some(reference)
-        || requirement.id.is_empty()
-        || requirement.port.is_some()
-        || requirement.method.is_some()
-        || requirement.path.is_some()
-        || requirement.status.is_some()
-        || requirement.body_digest.is_some()
-        || requirement.input.is_some()
-    {
-        return Err(profile(
-            "Instance snapshot Contract requirement does not bind the indexed snapshot",
-        ));
-    }
-    let snapshot_ref = parse_ref(reference, "instance_snapshot_ref")?;
-    let snapshot: InstanceSnapshotV1 = structured(bundle, &snapshot_ref, INSTANCE_SNAPSHOT_SCHEMA)?;
-    if snapshot.resources.is_empty() && snapshot.assets.is_empty() {
-        return Err(profile("Instance snapshot is empty"));
-    }
-    validate_snapshot(&snapshot)?;
-    let mut snapshot_content = BTreeMap::new();
-    for resource in &snapshot.resources {
-        let reference = parse_ref(&resource.content_ref, "snapshot resource")?;
-        let descriptor = bundle
-            .descriptor(&reference)
-            .ok_or_else(|| profile("snapshot resource is absent from the bundle"))?;
-        if descriptor.kind != PortableBundleObjectKind::Blob {
-            return Err(profile("snapshot resource must be an opaque blob"));
-        }
-        let bytes = bundle.payload_bytes(&reference)?;
-        validate_snapshot_resource_bytes(&resource.protocol, &bytes)?;
-        snapshot_content.insert(resource.content_ref.clone(), bytes);
-    }
-    for asset in &snapshot.assets {
-        let reference = parse_ref(&asset.content_ref, "snapshot Asset")?;
-        let descriptor = bundle
-            .descriptor(&reference)
-            .ok_or_else(|| profile("snapshot Asset is absent from the bundle"))?;
-        if descriptor.kind != PortableBundleObjectKind::Blob || descriptor.size != asset.size {
-            return Err(profile("snapshot Asset size or object kind is invalid"));
-        }
-        bundle.payload_bytes(&reference)?;
-    }
-    validate_asset_bindings(&snapshot, &snapshot_content)?;
-    Ok(())
 }
 
 fn validate_selected_derivation(
@@ -4251,243 +3998,6 @@ fn portable_media_type(
     Err(profile(format!("unsupported media type for `{path}`")))
 }
 
-fn structured<T: DeserializeOwned>(
-    bundle: &PortableApplicationBundle,
-    reference: &ContentRef,
-    expected_schema: &str,
-) -> Result<T, PortableApplicationError> {
-    let descriptor = bundle
-        .descriptor(reference)
-        .ok_or_else(|| PortableBundleError::IncompleteClosure(reference.clone()))?;
-    if descriptor.kind != PortableBundleObjectKind::Structured
-        || descriptor.schema.as_deref() != Some(expected_schema)
-    {
-        return Err(profile(format!(
-            "{} must name a structured {expected_schema} object",
-            reference
-        )));
-    }
-    Ok(serde_json::from_slice(&bundle.payload_bytes(reference)?)?)
-}
-
-fn portable_reference_registry() -> Result<PortableReferenceRegistry, PortableApplicationError> {
-    let mut registry = PortableReferenceRegistry::default();
-    registry.register(Arc::new(ContractReferences))?;
-    registry.register(Arc::new(ApplicationReferences))?;
-    registry.register(Arc::new(ApplicationV2References))?;
-    registry.register(Arc::new(DerivationReferences))?;
-    registry.register(Arc::new(TreeReferences))?;
-    registry.register(Arc::new(TreeV2References))?;
-    registry.register(Arc::new(InstanceSnapshotReferences))?;
-    registry.register(Arc::new(ModelSetReferences))?;
-    registry.register(Arc::new(ScenarioReferences))?;
-    Ok(registry)
-}
-
-struct ContractReferences;
-
-impl PortableReferenceExtractor for ContractReferences {
-    fn schema(&self) -> &str {
-        BOUND_CONTRACT_SCHEMA
-    }
-
-    fn outgoing(&self, bytes: &[u8]) -> Result<Vec<ContentRef>, PortableBundleError> {
-        let contract = parse_for_extraction::<BoundContract>(BOUND_CONTRACT_SCHEMA, bytes)?;
-        contract
-            .requirements
-            .into_iter()
-            .filter(|requirement| {
-                requirement.verifier == INSTANCE_SNAPSHOT_CONTRACT_VERIFIER
-                    || requirement.verifier == SCENARIO_CONTRACT_VERIFIER
-            })
-            .map(|requirement| {
-                let digest =
-                    requirement
-                        .digest
-                        .ok_or_else(|| PortableBundleError::ReferenceExtraction {
-                            schema: BOUND_CONTRACT_SCHEMA.to_owned(),
-                            reason: format!("{} requirement omitted digest", requirement.verifier),
-                        })?;
-                parse_for_extraction_ref(BOUND_CONTRACT_SCHEMA, &digest)
-            })
-            .collect()
-    }
-}
-
-struct ApplicationReferences;
-
-impl PortableReferenceExtractor for ApplicationReferences {
-    fn schema(&self) -> &str {
-        APPLICATION_SCHEMA
-    }
-
-    fn outgoing(&self, bytes: &[u8]) -> Result<Vec<ContentRef>, PortableBundleError> {
-        let application = parse_for_extraction::<ApplicationV1>(APPLICATION_SCHEMA, bytes)?;
-        application
-            .surfaces
-            .into_iter()
-            .map(|surface| parse_for_extraction_ref(APPLICATION_SCHEMA, &surface.artifact_ref))
-            .collect()
-    }
-}
-
-struct DerivationReferences;
-
-struct ApplicationV2References;
-
-impl PortableReferenceExtractor for ApplicationV2References {
-    fn schema(&self) -> &str {
-        APPLICATION_V2_SCHEMA
-    }
-
-    fn outgoing(&self, bytes: &[u8]) -> Result<Vec<ContentRef>, PortableBundleError> {
-        parse_for_extraction::<ApplicationV2>(APPLICATION_V2_SCHEMA, bytes)?;
-        Ok(Vec::new())
-    }
-}
-
-impl PortableReferenceExtractor for DerivationReferences {
-    fn schema(&self) -> &str {
-        BOUND_DERIVATION_SCHEMA
-    }
-
-    fn outgoing(&self, bytes: &[u8]) -> Result<Vec<ContentRef>, PortableBundleError> {
-        let derivation = parse_for_extraction::<BoundDerivation>(BOUND_DERIVATION_SCHEMA, bytes)?;
-        let mut outgoing = derivation
-            .inputs
-            .into_iter()
-            .map(|input| parse_for_extraction_ref(BOUND_DERIVATION_SCHEMA, &input.content_ref))
-            .collect::<Result<Vec<_>, PortableBundleError>>()?;
-        // A native serving step pins its executable artifact as a bundle
-        // payload. Emitting it here is what puts the blob in the verified
-        // closure: without it the artifact would be an unreachable object and
-        // the route would have nothing to materialize.
-        for step in &derivation.steps {
-            if step.protocol != NATIVE_PROTOCOL {
-                continue;
-            }
-            let descriptor = ato_formation::native_desktop::NativeDescriptor::from_step(step)
-                .map_err(|error| PortableBundleError::ReferenceExtraction {
-                    schema: BOUND_DERIVATION_SCHEMA.to_owned(),
-                    reason: format!("ato.native@1 descriptor: {}", error.0),
-                })?;
-            // A remote or source route carries no artifact blob, so there is
-            // no reference to extract and no closure edge to add.
-            if let Some(artifact) = descriptor.bundled_artifact() {
-                outgoing.push(parse_for_extraction_ref(BOUND_DERIVATION_SCHEMA, artifact)?);
-            }
-        }
-        Ok(outgoing)
-    }
-}
-
-struct TreeReferences;
-
-impl PortableReferenceExtractor for TreeReferences {
-    fn schema(&self) -> &str {
-        PORTABLE_TREE_SCHEMA
-    }
-
-    fn outgoing(&self, bytes: &[u8]) -> Result<Vec<ContentRef>, PortableBundleError> {
-        let tree = parse_for_extraction::<PortableTreeV1>(PORTABLE_TREE_SCHEMA, bytes)?;
-        tree.entries
-            .into_iter()
-            .map(|entry| parse_for_extraction_ref(PORTABLE_TREE_SCHEMA, &entry.content_ref))
-            .collect()
-    }
-}
-
-struct TreeV2References;
-
-/// A Model Set manifest references nothing inside the bundle: the objects it
-/// lists are resolved by digest through the data plane (`BoundInput` is
-/// resolved per protocol). The manifest itself must still be canonical.
-struct ModelSetReferences;
-
-impl PortableReferenceExtractor for ModelSetReferences {
-    fn schema(&self) -> &str {
-        ato_formation::model_set::MODEL_SET_SCHEMA
-    }
-
-    fn outgoing(&self, bytes: &[u8]) -> Result<Vec<ContentRef>, PortableBundleError> {
-        ato_formation::model_set::ModelSetManifest::from_canonical_bytes(bytes).map_err(
-            |error| PortableBundleError::ReferenceExtraction {
-                schema: ato_formation::model_set::MODEL_SET_SCHEMA.to_owned(),
-                reason: error.to_string(),
-            },
-        )?;
-        Ok(Vec::new())
-    }
-}
-
-/// A Scenario is a leaf: its steps name no bundle object. Parsing it here is
-/// what makes a malformed scenario object fail closure validation rather than
-/// pass through as opaque bytes.
-struct ScenarioReferences;
-
-impl PortableReferenceExtractor for ScenarioReferences {
-    fn schema(&self) -> &str {
-        SCENARIO_SCHEMA
-    }
-
-    fn outgoing(&self, bytes: &[u8]) -> Result<Vec<ContentRef>, PortableBundleError> {
-        ScenarioV1::from_canonical_bytes(bytes).map_err(|error| {
-            PortableBundleError::ReferenceExtraction {
-                schema: SCENARIO_SCHEMA.to_owned(),
-                reason: error.to_string(),
-            }
-        })?;
-        Ok(Vec::new())
-    }
-}
-
-struct InstanceSnapshotReferences;
-
-impl PortableReferenceExtractor for InstanceSnapshotReferences {
-    fn schema(&self) -> &str {
-        INSTANCE_SNAPSHOT_SCHEMA
-    }
-
-    fn outgoing(&self, bytes: &[u8]) -> Result<Vec<ContentRef>, PortableBundleError> {
-        let snapshot = parse_for_extraction::<InstanceSnapshotV1>(INSTANCE_SNAPSHOT_SCHEMA, bytes)?;
-        validate_snapshot(&snapshot).map_err(|error| PortableBundleError::ReferenceExtraction {
-            schema: INSTANCE_SNAPSHOT_SCHEMA.to_owned(),
-            reason: error.to_string(),
-        })
-    }
-}
-
-impl PortableReferenceExtractor for TreeV2References {
-    fn schema(&self) -> &str {
-        PORTABLE_TREE_V2_SCHEMA
-    }
-
-    fn outgoing(&self, bytes: &[u8]) -> Result<Vec<ContentRef>, PortableBundleError> {
-        let tree = parse_for_extraction::<PortableTreeV1>(PORTABLE_TREE_V2_SCHEMA, bytes)?;
-        tree.entries
-            .into_iter()
-            .map(|entry| parse_for_extraction_ref(PORTABLE_TREE_V2_SCHEMA, &entry.content_ref))
-            .collect()
-    }
-}
-
-fn parse_for_extraction<T: DeserializeOwned>(
-    schema: &str,
-    bytes: &[u8],
-) -> Result<T, PortableBundleError> {
-    serde_json::from_slice(bytes).map_err(|error| PortableBundleError::ReferenceExtraction {
-        schema: schema.to_owned(),
-        reason: error.to_string(),
-    })
-}
-
-fn parse_for_extraction_ref(schema: &str, value: &str) -> Result<ContentRef, PortableBundleError> {
-    ContentRef::parse(value.to_owned()).map_err(|error| PortableBundleError::ReferenceExtraction {
-        schema: schema.to_owned(),
-        reason: error.to_string(),
-    })
-}
-
 enum ObjectToEncode {
     Structured { schema: String, bytes: Vec<u8> },
     Blob(Vec<u8>),
@@ -4746,15 +4256,6 @@ fn read(path: PathBuf) -> Result<Vec<u8>, PortableApplicationError> {
     fs::read(&path).map_err(|source| PortableApplicationError::Io { path, source })
 }
 
-fn parse_ref(value: &str, field: &str) -> Result<ContentRef, PortableApplicationError> {
-    let reference = ContentRef::parse(value.to_owned())
-        .map_err(|error| profile(format!("{field}: {error}")))?;
-    if reference.algorithm() != "sha256" {
-        return Err(profile(format!("{field} must use SHA-256")));
-    }
-    Ok(reference)
-}
-
 /// The execution-time runtime policy for a sealed Derivation.
 ///
 /// The refusal code is the first token of the message on purpose: the
@@ -4765,14 +4266,12 @@ fn validate_runtime_policy(derivation: &BoundDerivation) -> Result<(), PortableA
         .map_err(|refusal| profile(format!("{}: {}", refusal.code, refusal.message)))
 }
 
-fn profile(message: impl Into<String>) -> PortableApplicationError {
-    PortableApplicationError::Profile(message.into())
-}
-
 #[cfg(test)]
 mod tests {
     use std::io::{Read, Write};
     use std::net::TcpStream;
+
+    use ato_objects::validate_portable_application_closure;
 
     use super::*;
 

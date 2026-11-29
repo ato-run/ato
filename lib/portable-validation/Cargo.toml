@@ -14,11 +14,16 @@ dist = false
 layer = "portable"
 
 [dependencies]
+ato-computation = { path = "../computation", version = "0.1.0" }
+ato-formation = { path = "../formation", version = "0.1.0", default-features = false }
 ato-portable-bundle = { path = "../portable-bundle", version = "0.1.0" }
 anyhow = "1"
 base64 = "0.22"
+serde = { version = "1.0", features = ["derive"] }
+serde_jcs = "0.1"
 serde_json = "1.0"
 sha2 = "0.10"
 # The verifier reads tar headers only; no extended-attribute support is needed
 # and the feature would pull cargo-unused platform crates into the wasm build.
 tar = { version = "0.4", default-features = false }
+thiserror = "2.0"
