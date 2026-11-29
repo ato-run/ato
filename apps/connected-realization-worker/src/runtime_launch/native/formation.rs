@@ -20,7 +20,8 @@ use ato_formation::{
 use ato_ipc::runtime_launch::{LaunchContextV1, RuntimeLaunchSpecV1};
 use ato_objects::{PortableApplicationBundle, PortableOciArchive};
 use ato_portable_application::{
-    ValidatedPortableApplication, materialize_tree, validate_bundle_for_derivation,
+    ValidatedPortableApplication, ValidatedPortableApplicationExt, materialize_tree,
+    validate_bundle_for_derivation,
 };
 use ato_runtime_attempt::{
     launch::resolved::ResolvedRuntimeLaunchContext,

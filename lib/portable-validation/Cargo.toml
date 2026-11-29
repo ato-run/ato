@@ -17,6 +17,7 @@ layer = "portable"
 ato-computation = { path = "../computation", version = "0.1.0" }
 ato-formation = { path = "../formation", version = "0.1.0", default-features = false }
 ato-portable-bundle = { path = "../portable-bundle", version = "0.1.0" }
+ato-portable-route = { path = "../portable-route", version = "0.1.0" }
 anyhow = "1"
 base64 = "0.22"
 serde = { version = "1.0", features = ["derive"] }

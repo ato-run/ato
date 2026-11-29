@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use ato_computation::ContentRef;
 use ato_formation::authoring::{
     BOUND_CONTRACT_SCHEMA, BOUND_DERIVATION_SCHEMA, BoundContract, BoundDerivation,
-    INSTANCE_SNAPSHOT_CONTRACT_VERIFIER,
+    INSTANCE_SNAPSHOT_CONTRACT_VERIFIER, STATE_FILESYSTEM_PROTOCOL,
 };
 use ato_portable_bundle::{
     PORTABLE_APPLICATION_BUNDLE_VERSION_V4, PortableApplicationBundle, PortableBundleError,
@@ -12,13 +12,21 @@ use ato_portable_bundle::{
 use serde::de::DeserializeOwned;
 
 use crate::error::PortableApplicationError;
+use crate::route::{
+    PortableRealizationKind, ValidatedPortableApplication, validate_initial_route_with_bundle,
+    validate_runtime_policy, validate_static_http_paths, validate_tree, validated_application,
+    validated_model_sets, validated_scenarios, workspace_input,
+};
 use crate::oci_archive;
 use crate::registry::portable_reference_registry;
 use crate::snapshot::{
     INSTANCE_SNAPSHOT_SCHEMA, InstanceSnapshotV1, validate_asset_bindings, validate_snapshot,
     validate_snapshot_resource_bytes,
 };
-use crate::{OCI_IMAGE_RUNTIME, OCI_PLATFORM_RUNTIME, OCI_PROTOCOL};
+use crate::{
+    OCI_IMAGE_RUNTIME, OCI_PLATFORM_RUNTIME, OCI_PROTOCOL, PORTABLE_TREE_SCHEMA,
+    PORTABLE_TREE_V2_SCHEMA, PortableTreeV1,
+};
 
 pub fn validate_bundle_closure(
     bundle: &PortableApplicationBundle,
@@ -176,4 +184,130 @@ pub fn parse_ref(value: &str, field: &str) -> Result<ContentRef, PortableApplica
 
 pub fn profile(message: impl Into<String>) -> PortableApplicationError {
     PortableApplicationError::Profile(message.into())
+}
+pub fn validate_selected_derivation(
+    bundle: &PortableApplicationBundle,
+    selected_derivation_ref: &str,
+) -> Result<ValidatedPortableApplication, PortableApplicationError> {
+    let contract_ref = parse_ref(&bundle.index.root_contract_ref, "root_contract_ref")?;
+    let application_ref = parse_ref(&bundle.index.application_ref, "application_ref")?;
+    let derivation_ref = parse_ref(selected_derivation_ref, "derivation")?;
+    let instance_snapshot_ref = bundle
+        .index
+        .instance_snapshot_ref
+        .as_deref()
+        .map(|reference| parse_ref(reference, "instance_snapshot_ref"))
+        .transpose()?;
+    let contract: BoundContract = structured(bundle, &contract_ref, BOUND_CONTRACT_SCHEMA)?;
+    let application = validated_application(bundle, &application_ref)?;
+    let derivation: BoundDerivation = structured(bundle, &derivation_ref, BOUND_DERIVATION_SCHEMA)?;
+
+    if contract
+        .contract_ref()
+        .map_err(|error| profile(error.to_string()))?
+        != contract_ref.as_str()
+    {
+        return Err(profile(
+            "root_contract_ref does not name the canonical Contract",
+        ));
+    }
+    if derivation
+        .derivation_ref()
+        .map_err(|error| profile(error.to_string()))?
+        != derivation_ref.as_str()
+    {
+        return Err(profile("derivation reference is not its canonical digest"));
+    }
+    if !derivation.runtime_port_operations.is_empty() {
+        return Err(profile(
+            "HTTP Port operation grants are not bound in this portable profile",
+        ));
+    }
+    // A bundle is a sealed Derivation. Import and Run validate its shape but
+    // never re-resolve its runtimes, so the execution-time runtime policy has
+    // to be applied here too: a `.capsule` pinned to a Node affected by
+    // CVE-2026-111497 is not admitted, whichever entry reads it.
+    validate_runtime_policy(&derivation)?;
+    let validation =
+        validate_initial_route_with_bundle(bundle, &contract, &application, &derivation)?;
+    let realization = validation.realization;
+    if let Some(snapshot_ref) = instance_snapshot_ref.as_ref() {
+        let snapshot: InstanceSnapshotV1 =
+            structured(bundle, snapshot_ref, INSTANCE_SNAPSHOT_SCHEMA)?;
+        let filesystem = snapshot
+            .resources
+            .iter()
+            .filter(|resource| resource.protocol == STATE_FILESYSTEM_PROTOCOL)
+            .collect::<Vec<_>>();
+        match filesystem.as_slice() {
+            [] => {}
+            [resource]
+                if derivation.state.len() == 1
+                    && derivation.state[0].id == resource.slot
+                    && derivation.state[0].protocol == resource.protocol => {}
+            [_] => {
+                return Err(profile(
+                    "filesystem snapshot resource must match the selected Derivation state slot",
+                ));
+            }
+            _ => {
+                return Err(profile(
+                    "the initial profile permits at most one filesystem snapshot resource",
+                ));
+            }
+        }
+    }
+
+    let surface = &application.surfaces[0];
+    let tree_reference = surface
+        .artifact_ref
+        .as_deref()
+        .or_else(|| workspace_input(&derivation).map(|input| input.content_ref.as_str()))
+        .ok_or_else(|| profile("portable derivation omitted its workspace input"))?;
+    let tree_ref = parse_ref(tree_reference, "workspace tree reference")?;
+    let tree_schema = bundle
+        .descriptor(&tree_ref)
+        .and_then(|descriptor| descriptor.schema.clone())
+        .ok_or_else(|| profile("workspace input must name a structured portable tree"))?;
+    if tree_schema != PORTABLE_TREE_SCHEMA && tree_schema != PORTABLE_TREE_V2_SCHEMA {
+        return Err(profile(format!(
+            "workspace input uses unsupported tree schema `{tree_schema}`"
+        )));
+    }
+    let tree: PortableTreeV1 = structured(bundle, &tree_ref, &tree_schema)?;
+    validate_tree(bundle, &tree, &tree_schema)?;
+    if realization == PortableRealizationKind::StaticWeb {
+        validate_static_http_paths(&contract, &application, &tree)?;
+    }
+    let model_sets = validated_model_sets(bundle, &derivation)?;
+    if !model_sets.is_empty()
+        && !matches!(
+            realization,
+            PortableRealizationKind::LocalProcess
+                | PortableRealizationKind::OciContainer
+                | PortableRealizationKind::OciServiceGroup
+        )
+    {
+        return Err(profile(
+            "v0 delivers a Model Set only to a process or explicitly assigned OCI route",
+        ));
+    }
+    let scenarios = validated_scenarios(bundle, &contract, &derivation)?;
+
+    Ok(ValidatedPortableApplication {
+        contract_ref,
+        application_ref,
+        derivation_ref,
+        instance_snapshot_ref,
+        contract,
+        application,
+        derivation,
+        tree_ref,
+        tree,
+        tree_schema,
+        realization,
+        model_sets,
+        scenarios,
+        native: validation.native,
+    })
 }

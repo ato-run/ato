@@ -1,9 +1,9 @@
 //! Pure, wasm-buildable validation for portable application bundles.
 //!
-//! The bundle closure, instance-snapshot binding and reference registry live
-//! here; the route-profile half moves in next. Nothing in this crate reads the
-//! filesystem, network, process table or clock, so the CLI, the hosted
-//! validator and the browser module can run the same code.
+//! The bundle closure, the declared route shape, the instance-snapshot binding
+//! and the reference registry live here; the CLI, the hosted validator and the
+//! browser module all run the same code. Nothing in this crate reads the
+//! filesystem, network, process table or clock.
 
 #![forbid(unsafe_code)]
 
@@ -11,6 +11,7 @@ mod application;
 mod error;
 pub mod oci_archive;
 mod registry;
+mod route;
 pub mod snapshot;
 mod tree;
 mod validate;
@@ -20,6 +21,14 @@ pub use application::{
 };
 pub use error::PortableApplicationError;
 pub use registry::portable_reference_registry;
+pub use route::{
+    OPENAI_EMBEDDING_API_KEY_PROTOCOL, OPENAI_EMBEDDING_BASE_URL_PROTOCOL, PortableRealizationKind,
+    ValidatedApplication, ValidatedApplicationSurface, ValidatedModelSet,
+    ValidatedNativeDescriptor, ValidatedNativePort, ValidatedNativeTerminal,
+    ValidatedPortableApplication, ValidatedScenario, application_binding_environment_name,
+    binding_environment_name, portable_media_type, validate_application_bindings,
+    validate_native_route, validate_route_profile, validated_model_sets, workspace_input,
+};
 pub use snapshot::{
     ASSET_ALIAS_URI_PREFIX, BROWSER_INSTANCE_STATE_PROTOCOL, DATA_JSON_PROTOCOL,
     INSTANCE_SNAPSHOT_SCHEMA, InstanceSnapshotAssetBindingV1, InstanceSnapshotAssetLocationV1,
@@ -29,6 +38,7 @@ pub use snapshot::{
 pub use tree::{PortableTreeEntryV1, PortableTreeV1};
 pub use validate::{
     parse_ref, profile, structured, validate_bundle_closure, validate_instance_snapshot_binding,
+    validate_selected_derivation,
 };
 
 pub const APPLICATION_SCHEMA: &str = "ato.application/1";
