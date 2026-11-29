@@ -101,7 +101,7 @@ fn layer(package: &Package) -> Option<&str> {
 fn allowed(source: &str, target: &str) -> bool {
     match source {
         "computation" => false,
-        "objects" => target == "computation",
+        "objects" => matches!(target, "computation" | "portable"),
         "kernel" => matches!(target, "computation" | "objects"),
         "compose" => matches!(target, "computation" | "kernel" | "objects"),
         "ipc" => target == "computation",
@@ -118,6 +118,11 @@ fn allowed(source: &str, target: &str) -> bool {
         ),
         "record-writer" => matches!(target, "adapter-api" | "computation" | "objects"),
         "contract-verifier" => matches!(target, "materializer-api" | "computation" | "objects"),
+        // Pure portable-application format and validation code: it must build
+        // for wasm32, so it reads identity and formation values without
+        // reaching persistence, adapters, materializers, runtime or an app.
+        // `objects` embeds the transport reader as the portable v3/v4 format.
+        "portable" => matches!(target, "computation" | "lib" | "portable"),
         "planner" => matches!(
             target,
             "adapter-api" | "materializer-api" | "player" | "computation" | "objects"

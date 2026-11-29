@@ -747,6 +747,7 @@ name = "ato-objects"
 version = "0.1.0"
 dependencies = [
  "ato-computation",
+ "ato-portable-bundle",
  "base64 0.22.1",
  "blake3",
  "crypto_secretstream",
@@ -802,6 +803,19 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.18",
  "tokio",
+]
+
+[[package]]
+name = "ato-portable-bundle"
+version = "0.1.0"
+dependencies = [
+ "ato-computation",
+ "base64 0.22.1",
+ "serde",
+ "serde_jcs",
+ "serde_json",
+ "sha2",
+ "thiserror 2.0.18",
 ]
 
 [[package]]

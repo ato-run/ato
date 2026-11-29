@@ -18,16 +18,18 @@ pub use bundle::{
     export_bundle, export_bundle_with_materializations, export_object_graph, import_bundle,
     sign_bundle, verify_declared_object_graph,
 };
-pub use portable_bundle::{
-    CapsuleBundleDocument, CapsuleBundleDocumentError, PORTABLE_APPLICATION_BUNDLE_VERSION,
-    PORTABLE_APPLICATION_BUNDLE_VERSION_V4, PORTABLE_APPLICATION_PROFILE,
-    PORTABLE_APPLICATION_PROFILE_V2, PortableApplicationBundle, PortableBundleError,
-    PortableBundleIndex, PortableBundleObjectDescriptor, PortableBundleObjectKind,
-    PortableBundlePayload, PortableDependencyProfile, PortableDependencyTransport,
-    PortableExternalObject, PortableOciArchive, PortableReferenceExtractor,
-    PortableReferenceRegistry, decode_capsule_bundle_document, decode_portable_application_bundle,
+pub use ato_portable_bundle::{
+    PORTABLE_APPLICATION_BUNDLE_VERSION, PORTABLE_APPLICATION_BUNDLE_VERSION_V4,
+    PORTABLE_APPLICATION_PROFILE, PORTABLE_APPLICATION_PROFILE_V2, PortableApplicationBundle,
+    PortableBundleError, PortableBundleIndex, PortableBundleObjectDescriptor,
+    PortableBundleObjectKind, PortableBundlePayload, PortableDependencyProfile,
+    PortableDependencyTransport, PortableExternalObject, PortableOciArchive,
+    PortableReferenceExtractor, PortableReferenceRegistry, decode_portable_application_bundle,
     encode_portable_application_bundle, reachable_portable_application_objects,
     validate_portable_application_closure,
+};
+pub use portable_bundle::{
+    CapsuleBundleDocument, CapsuleBundleDocumentError, decode_capsule_bundle_document,
 };
 pub use repository::{
     ActiveRun, BranchOrigin, CapsuleSelector, Direction, LocalCapsuleRepository, RecordBodyV2,
