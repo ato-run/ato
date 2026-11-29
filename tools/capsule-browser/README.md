@@ -15,11 +15,15 @@ Checks run in this order; a check after the first failure is `not_run`.
 | `contract_ref` | `index.root_contract_ref` is the canonical digest of the bundled `ato.contract/1` object. |
 | `derivation_refs` | Every entry of `index.derivations` decodes as a canonical `ato.derivation/1` object whose digest is its reference. |
 | `oci_archives` | Every archive of `portability.oci_archives` is a pinned Docker/OCI-layout tar whose manifest, config, layers and Docker load manifest agree. |
+| `closure` | The reachable object closure from K, D and the indexed roots is complete and canonical: every reference resolves, no declared object is unreachable, the Instance snapshot binding holds, and every embedded OCI archive matches a declared Derivation. |
 
-Not checked yet: `closure` (the reachable object closure from K/D) and
-`route_profile` (that the selected route's runtime shape is admissible). Both
-stay `"not_run"`, so `complete` is always `false` today. **A caller must treat
-`complete: false` as "not fully validated".**
+Not checked yet: `route_profile` (that every declared Derivation's runtime shape
+is admissible). It stays `"not_run"`, so `complete` is always `false` today.
+Those validators still live in `ato-portable-application` and use helpers from
+`ato-adapter-oci`, `ato-ipc` and `ato-materializer-static-web`; `tools/arch-check`
+forbids both directions of that dependency for the wasm-clean `portable` layer,
+so they cannot move yet. **A caller must treat `complete: false` as "not fully
+validated".**
 
 ## Report
 
