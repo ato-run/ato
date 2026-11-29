@@ -15,8 +15,8 @@ WebとAPIは、Runnerの登録前、またはRunnerを止めた状態でも起�
 
 Linux、Docker Engine、Docker Compose v2.17.0以上（`depends_on` の `restart`）、Git、OpenSSL、Bashが必要です。Composeの操作は必ず `./stack` を通します。Runnerを動かすユーザーにはRustのリポジトリ指定toolchain、Linuxユーザー名前空間・bubblewrap、必要なOCI実行環境を用意します。
 
-1. `ato` をクローンし、APIとwebのソースを同じ親ディレクトリの `ato-api`、`ato-pwa` に置きます。APIとwebのソースは open-source source tree です。ルートの `OSS_EXPORT.json` がschemaとmanifest digestを記録します。ソースは、公開リポジトリの固定したコミットのcheckout、または固定したmanifest digestのexport済みディレクトリを使います。[versions.env](versions.env) の `ATO_API_REV`、`ATO_PWA_REV` は、この配布を検証したopen-source source treeを指します。Runnerとvalidatorはどちらも `ato` からビルドし、実機で検証する組み合わせのコミットを個別に固定します。以前のmanifestで `ATO_VALIDATOR_REV` を省略した場合はRunnerと同じコミットを使用します。
-2. `ato/deploy/selfhost/` で次を実行します。ソースの場所が異なる場合は `./prepare.sh /path/to/ato-api /path/to/ato-pwa` と指定します。`./prepare.sh` は各ソースの `OSS_EXPORT.json` とmanifestを検証し、それ以外のソース（非公開リポジトリのcheckoutなど）を拒否します。
+1. `ato`、[`api`](https://github.com/ato-run/api)、[`pwa`](https://github.com/ato-run/pwa) を同じ親ディレクトリにクローンします。APIとwebのソースは open-source source tree です。ルートの `OSS_EXPORT.json` がschemaとmanifest digestを記録します。ソースは、公開リポジトリの固定したコミットのcheckout、または固定したmanifest digestのexport済みディレクトリを使います。[versions.env](versions.env) の `ATO_API_REV`、`ATO_PWA_REV` は、この配布を検証したopen-source source treeを指します。Runnerとvalidatorはどちらも `ato` からビルドし、実機で検証する組み合わせのコミットを個別に固定します。以前のmanifestで `ATO_VALIDATOR_REV` を省略した場合はRunnerと同じコミットを使用します。
+2. `ato/deploy/selfhost/` で次を実行します。ソースの場所が異なる場合は `./prepare.sh /path/to/api /path/to/pwa` と指定します。`./prepare.sh` は各ソースの `OSS_EXPORT.json` とmanifestを検証し、それ以外のソース（非公開リポジトリのcheckoutなど）を拒否します。
 
    ```sh
    cp .env.example .env

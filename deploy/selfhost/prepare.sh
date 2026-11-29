@@ -98,8 +98,8 @@ prepare_open_source() { # label source pin
 
 require_pin ATO_API_REV "$ATO_API_REV"
 require_pin ATO_PWA_REV "$ATO_PWA_REV"
-prepare_open_source ATO_API_REV "${1:-$repo/../ato-api}" "$ATO_API_REV"
-prepare_open_source ATO_PWA_REV "${2:-$repo/../ato-pwa}" "$ATO_PWA_REV"
+prepare_open_source ATO_API_REV "${1:-$repo/../api}" "$ATO_API_REV"
+prepare_open_source ATO_PWA_REV "${2:-$repo/../pwa}" "$ATO_PWA_REV"
 extract "$repo" "$ATO_RUNNER_REV"
 extract "$repo" "${ATO_VALIDATOR_REV:-$ATO_RUNNER_REV}"
 "$site/init-runtime.sh"

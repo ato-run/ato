@@ -182,8 +182,8 @@ function sampleWebTree() {
 }
 
 function exportedSources(caseDir) {
-  const apiSource = path.join(caseDir, "ato-api");
-  const pwaSource = path.join(caseDir, "ato-pwa");
+  const apiSource = path.join(caseDir, "api");
+  const pwaSource = path.join(caseDir, "pwa");
   const apiPin = writeExportTree(apiSource, sampleApiTree());
   const pwaPin = writeExportTree(pwaSource, sampleWebTree());
   return { apiSource, pwaSource, apiPin, pwaPin };
@@ -204,13 +204,13 @@ test("an exported tree at a 64-hex pin is prepared", (t) => {
 
 test("a git checkout holding the open-source tree at a 40-hex pin is prepared", (t) => {
   const caseDir = newCase(t);
-  const apiSource = path.join(caseDir, "ato-api");
+  const apiSource = path.join(caseDir, "api");
   const files = sampleApiTree();
   const record = exportRecord(files);
   writeTree(apiSource, { ...files, "OSS_EXPORT.json": exportRecordText(record) });
   const expected = snapshotTree(apiSource);
   const apiPin = commitRepository(apiSource);
-  const pwaSource = path.join(caseDir, "ato-pwa");
+  const pwaSource = path.join(caseDir, "pwa");
   const pwaPin = writeExportTree(pwaSource, sampleWebTree());
   const { site } = makeSite(caseDir, { apiPin, pwaPin });
 
@@ -224,9 +224,9 @@ test("a git checkout holding the open-source tree at a 40-hex pin is prepared", 
 
 test("a git checkout without OSS_EXPORT.json is refused with the documented message", (t) => {
   const caseDir = newCase(t);
-  const apiSource = path.join(caseDir, "ato-api");
+  const apiSource = path.join(caseDir, "api");
   const apiPin = makeRepository(apiSource, { "src/index.ts": "export {};\n" });
-  const pwaSource = path.join(caseDir, "ato-pwa");
+  const pwaSource = path.join(caseDir, "pwa");
   const pwaPin = writeExportTree(pwaSource, sampleWebTree());
   const { site } = makeSite(caseDir, { apiPin, pwaPin });
 
@@ -292,9 +292,9 @@ test("a tree with a symlink is refused", (t) => {
 
 test("a tree with the wrong schema is refused", (t) => {
   const caseDir = newCase(t);
-  const apiSource = path.join(caseDir, "ato-api");
+  const apiSource = path.join(caseDir, "api");
   const apiPin = writeExportTree(apiSource, sampleApiTree(), { schemaName: "ato.oss-export/2" });
-  const pwaSource = path.join(caseDir, "ato-pwa");
+  const pwaSource = path.join(caseDir, "pwa");
   const pwaPin = writeExportTree(pwaSource, sampleWebTree());
   const { site } = makeSite(caseDir, { apiPin, pwaPin });
 
@@ -307,7 +307,7 @@ test("a tree with the wrong schema is refused", (t) => {
 for (const pin of ["not-a-revision", "a".repeat(41)]) {
   test("the pin " + JSON.stringify(pin) + " is refused", (t) => {
     const caseDir = newCase(t);
-    const pwaSource = path.join(caseDir, "ato-pwa");
+    const pwaSource = path.join(caseDir, "pwa");
     const pwaPin = writeExportTree(pwaSource, sampleWebTree());
     const { site } = makeSite(caseDir, { apiPin: pin, pwaPin });
 
@@ -343,9 +343,9 @@ test("file names with spaces and non-ASCII characters are handled", (t) => {
     "x😀.txt": "non-BMP\n",
     "x･.txt": "U+FF65; bytewise it sorts before the non-BMP name\n",
   };
-  const apiSource = path.join(caseDir, "ato-api");
+  const apiSource = path.join(caseDir, "api");
   const apiPin = writeExportTree(apiSource, files);
-  const pwaSource = path.join(caseDir, "ato-pwa");
+  const pwaSource = path.join(caseDir, "pwa");
   const pwaPin = writeExportTree(pwaSource, sampleWebTree());
   const { site } = makeSite(caseDir, { apiPin, pwaPin });
 
