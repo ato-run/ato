@@ -205,6 +205,7 @@ name = "ato-adapter-oci"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "ato-portable-route",
  "rustix",
  "serde",
  "serde_json",
@@ -280,6 +281,24 @@ dependencies = [
  "serde_jcs",
  "serde_json",
  "thiserror 2.0.18",
+]
+
+[[package]]
+name = "ato-capsule-browser"
+version = "0.1.0"
+dependencies = [
+ "ato-computation",
+ "ato-formation",
+ "ato-portable-application",
+ "ato-portable-bundle",
+ "ato-portable-validation",
+ "base64 0.22.1",
+ "serde",
+ "serde_jcs",
+ "serde_json",
+ "sha2",
+ "tar",
+ "tempfile",
 ]
 
 [[package]]
@@ -571,6 +590,7 @@ dependencies = [
 name = "ato-ipc"
 version = "0.1.0"
 dependencies = [
+ "ato-portable-route",
  "dirs",
  "hex",
  "serde",
@@ -693,6 +713,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "ato-materializer-browser",
+ "ato-portable-route",
  "data-encoding",
  "hex",
  "serde",
@@ -747,6 +768,7 @@ name = "ato-objects"
 version = "0.1.0"
 dependencies = [
  "ato-computation",
+ "ato-portable-bundle",
  "base64 0.22.1",
  "blake3",
  "crypto_secretstream",
@@ -785,6 +807,7 @@ dependencies = [
  "ato-ipc",
  "ato-materializer-static-web",
  "ato-objects",
+ "ato-portable-validation",
  "ato-pty-host",
  "ato-runtime-attempt",
  "ato-sandbox",
@@ -802,6 +825,48 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.18",
  "tokio",
+]
+
+[[package]]
+name = "ato-portable-bundle"
+version = "0.1.0"
+dependencies = [
+ "ato-computation",
+ "base64 0.22.1",
+ "serde",
+ "serde_jcs",
+ "serde_json",
+ "sha2",
+ "thiserror 2.0.18",
+]
+
+[[package]]
+name = "ato-portable-route"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.18",
+ "unicode-normalization",
+]
+
+[[package]]
+name = "ato-portable-validation"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "ato-computation",
+ "ato-formation",
+ "ato-portable-bundle",
+ "ato-portable-route",
+ "base64 0.22.1",
+ "serde",
+ "serde_jcs",
+ "serde_json",
+ "sha2",
+ "tar",
+ "thiserror 2.0.18",
 ]
 
 [[package]]

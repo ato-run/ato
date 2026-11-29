@@ -34,6 +34,7 @@ use crate::{
     OCI_PIDS_LIMIT_RUNTIME, OCI_PLATFORM_RUNTIME, OCI_USER_RUNTIME, OCI_WORKING_DIR_RUNTIME,
     OCI_WORKSPACE_MOUNT_RUNTIME, PYTHON_RUNTIME, PortableRealizationKind, StaticApplicationServer,
     StaticApplicationServerExt, StaticApplicationState, ValidatedPortableApplication,
+    ValidatedPortableApplicationExt,
 };
 use anyhow::{Context, Result, bail, ensure};
 use ato_adapter_oci::{

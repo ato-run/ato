@@ -1,0 +1,30 @@
+[package]
+name = "ato-portable-validation"
+version = "0.1.0"
+edition = "2024"
+license = "MPL-2.0"
+description = "Pure, wasm-buildable validation for portable application bundles"
+homepage = "https://ato.run"
+repository = "https://github.com/ato-run/ato"
+
+[package.metadata.dist]
+dist = false
+
+[package.metadata.ato-architecture]
+layer = "portable"
+
+[dependencies]
+ato-computation = { path = "../computation", version = "0.1.0" }
+ato-formation = { path = "../formation", version = "0.1.0", default-features = false }
+ato-portable-bundle = { path = "../portable-bundle", version = "0.1.0" }
+ato-portable-route = { path = "../portable-route", version = "0.1.0" }
+anyhow = "1"
+base64 = "0.22"
+serde = { version = "1.0", features = ["derive"] }
+serde_jcs = "0.1"
+serde_json = "1.0"
+sha2 = "0.10"
+# The verifier reads tar headers only; no extended-attribute support is needed
+# and the feature would pull cargo-unused platform crates into the wasm build.
+tar = { version = "0.4", default-features = false }
+thiserror = "2.0"
