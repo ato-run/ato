@@ -2,9 +2,8 @@
 //!
 //! Each case is also run through `ato_portable_application::validate_bytes_all`
 //! so the browser verdict and the CLI validator cannot drift silently on
-//! acceptance. The route-profile check is not run yet, so a bundle the CLI
-//! accepts still reports `complete: false`; the agreement asserted here is
-//! `Ok == ok` until that check moves.
+//! acceptance: the CLI validator accepts exactly the bundles for which every
+//! check ran and none failed (`Ok` iff `ok && complete`).
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -192,8 +191,7 @@ fn expected_checks(failed: Option<&str>) -> Value {
             Some(failed_index) if index < failed_index => "pass",
             Some(failed_index) if index == failed_index => "fail",
             Some(_) => "not_run",
-            None if index < 5 => "pass",
-            None => "not_run",
+            None => "pass",
         };
         checks.insert((*check).to_owned(), json!(status));
     }
@@ -332,6 +330,100 @@ fn wrong_archive_platform(bytes: &[u8]) -> Vec<u8> {
     mutated(bundle)
 }
 
+/// Re-mint the indexed Derivation after changing its canonical JSON, so the
+/// Derivation stays canonical while the route shape it declares changes.
+fn mutate_derivation(bytes: &[u8], mutate: impl FnOnce(&mut Value)) -> Vec<u8> {
+    let mut bundle = decode_portable_application_bundle(bytes).unwrap();
+    let derivation_ref = bundle.index.derivations[0].clone();
+    let payload = bundle
+        .payloads
+        .iter_mut()
+        .find(|payload| payload.reference == derivation_ref)
+        .expect("the indexed derivation is a payload");
+    let content = base64::engine::general_purpose::STANDARD
+        .decode(&payload.bytes)
+        .unwrap();
+    let mut value: Value = serde_json::from_slice(&content).unwrap();
+    mutate(&mut value);
+    let content = serde_jcs::to_vec(&value).unwrap();
+    let reference = sha256(&content);
+    payload.reference = reference.clone();
+    payload.bytes = base64::engine::general_purpose::STANDARD.encode(&content);
+    let descriptor = bundle
+        .index
+        .objects
+        .iter_mut()
+        .find(|descriptor| descriptor.reference == derivation_ref)
+        .expect("the derivation descriptor is declared");
+    descriptor.reference = reference.clone();
+    descriptor.size = content.len() as u64;
+    bundle.index.derivations[0] = reference;
+    mutated(bundle)
+}
+
+/// Re-mint the root Contract after changing one requirement, so K stays
+/// canonical while it declares a different observation.
+fn mutate_contract(bytes: &[u8], mutate: impl FnOnce(&mut Value)) -> Vec<u8> {
+    let mut bundle = decode_portable_application_bundle(bytes).unwrap();
+    let contract_ref = bundle.index.root_contract_ref.clone();
+    let payload = bundle
+        .payloads
+        .iter_mut()
+        .find(|payload| payload.reference == contract_ref)
+        .expect("the root Contract is a payload");
+    let content = base64::engine::general_purpose::STANDARD
+        .decode(&payload.bytes)
+        .unwrap();
+    let mut value: Value = serde_json::from_slice(&content).unwrap();
+    mutate(&mut value);
+    let content = serde_jcs::to_vec(&value).unwrap();
+    let reference = sha256(&content);
+    payload.reference = reference.clone();
+    payload.bytes = base64::engine::general_purpose::STANDARD.encode(&content);
+    let descriptor = bundle
+        .index
+        .objects
+        .iter_mut()
+        .find(|descriptor| descriptor.reference == contract_ref)
+        .expect("the root Contract descriptor is declared");
+    descriptor.reference = reference.clone();
+    descriptor.size = content.len() as u64;
+    bundle.index.root_contract_ref = reference;
+    mutated(bundle)
+}
+
+/// The declared OCI route no longer states the memory limit its profile
+/// requires; the Derivation itself stays canonical.
+fn oci_without_memory_limit(bytes: &[u8]) -> Vec<u8> {
+    mutate_derivation(bytes, |derivation| {
+        derivation["runtimes"]
+            .as_object_mut()
+            .expect("the derivation declares runtimes")
+            .remove("oci.memory_bytes");
+    })
+}
+
+/// K observes a Port the Derivation does not declare; the Contract stays
+/// canonical and the closure is unchanged.
+fn observation_of_an_undeclared_port(bytes: &[u8]) -> Vec<u8> {
+    mutate_contract(bytes, |contract| {
+        let requirement = contract["requirements"]
+            .as_array_mut()
+            .expect("the Contract declares requirements")
+            .iter_mut()
+            .find(|requirement| requirement["verifier"] == json!("ato.contract.http@1"))
+            .expect("the fixture has one HTTP observation");
+        requirement["port"] = json!("undeclared.http");
+    })
+}
+
+/// A numeric user the OCI execution identity parser refuses.
+fn oci_with_a_rejected_user(bytes: &[u8]) -> Vec<u8> {
+    mutate_derivation(bytes, |derivation| {
+        derivation["runtimes"]["oci.user"] = json!("0:0");
+    })
+}
+
 fn v2_document() -> Vec<u8> {
     format!(
         "{{\"index\":{{\"objects\":[],\"root\":\"blake3:{}\",\"version\":2}},\"payloads\":[]}}",
@@ -348,7 +440,39 @@ fn assert_failed(bytes: &[u8], failed_check: &str) {
     assert_eq!(report["checks"], expected_checks(Some(failed_check)));
     assert_eq!(report["error"]["check"], json!(failed_check));
     assert!(inspection.archives.is_empty());
-    assert!(validate_bytes_all(bytes).is_err());
+    assert_agreement(bytes);
+}
+
+/// The browser verdict and the CLI validator must accept exactly the same
+/// bytes: `validate_bytes_all` returns Ok iff every check ran and none failed.
+fn assert_agreement(bytes: &[u8]) {
+    let inspection = inspect(bytes);
+    let accepted =
+        inspection.report["ok"] == json!(true) && inspection.report["complete"] == json!(true);
+    assert_eq!(
+        validate_bytes_all(bytes).is_ok(),
+        accepted,
+        "the browser report and validate_bytes_all disagree"
+    );
+}
+
+/// A bundle that reaches the last check and fails it: every check ran, so the
+/// report is complete even though it is not ok.
+fn assert_route_profile_failed(bytes: &[u8], detail: &str) {
+    let inspection = inspect(bytes);
+    let report = &inspection.report;
+    assert_eq!(report["ok"], json!(false));
+    assert_eq!(report["complete"], json!(true));
+    assert_eq!(report["checks"], expected_checks(Some("route_profile")));
+    assert_eq!(report["error"]["check"], json!("route_profile"));
+    assert_eq!(report["error"]["code"], json!("profile"));
+    assert!(
+        report["error"]["detail"].as_str().unwrap().contains(detail),
+        "detail {:?} does not contain {detail:?}",
+        report["error"]["detail"]
+    );
+    assert!(inspection.archives.is_empty());
+    assert_agreement(bytes);
 }
 
 #[test]
@@ -360,7 +484,7 @@ fn a_valid_offline_v4_bundle_reports_the_full_run_plan() {
 
     assert_eq!(report["abi"], json!(1));
     assert_eq!(report["ok"], json!(true));
-    assert_eq!(report["complete"], json!(false));
+    assert_eq!(report["complete"], json!(true));
     assert_eq!(report["checks"], expected_checks(None));
     assert_eq!(report["error"], Value::Null);
     assert_eq!(report["bundle_sha256"], json!(sha256(&bytes)));
@@ -468,6 +592,7 @@ fn a_valid_offline_v4_bundle_reports_the_full_run_plan() {
             .any(|member| member.path == blob_path(&fixture.layer_digest))
     );
 
+    assert_agreement(&bytes);
     let (_, routes) = validate_bytes_all(&bytes).unwrap();
     assert_eq!(routes.len(), 1);
 }
@@ -512,7 +637,7 @@ fn a_v2_document_fails_the_format_check_with_a_named_code() {
     assert_eq!(report["error"]["check"], json!("format"));
     assert_eq!(report["error"]["code"], json!("unsupported_bundle_version"));
     assert!(inspection.archives.is_empty());
-    assert!(validate_bytes_all(&bytes).is_err());
+    assert_agreement(&bytes);
 }
 #[test]
 fn an_unreferenced_object_fails_the_closure_check() {
@@ -548,4 +673,25 @@ fn an_archive_platform_that_disagrees_with_the_derivation_fails_the_closure_chec
     assert_eq!(inspection.report["error"]["check"], json!("closure"));
     assert_eq!(inspection.report["error"]["code"], json!("profile"));
     assert_failed(&tampered, "closure");
+}
+
+#[test]
+fn an_oci_derivation_without_a_memory_limit_fails_the_route_profile_check() {
+    let (bytes, _) = valid_bundle();
+    assert_route_profile_failed(&oci_without_memory_limit(&bytes), "oci.memory_bytes");
+}
+
+#[test]
+fn an_observation_of_an_undeclared_port_fails_the_route_profile_check() {
+    let (bytes, _) = valid_bundle();
+    assert_route_profile_failed(
+        &observation_of_an_undeclared_port(&bytes),
+        "declared observation Port",
+    );
+}
+
+#[test]
+fn an_oci_user_the_parser_rejects_fails_the_route_profile_check() {
+    let (bytes, _) = valid_bundle();
+    assert_route_profile_failed(&oci_with_a_rejected_user(&bytes), "oci_user_unauthorized");
 }
