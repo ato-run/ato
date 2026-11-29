@@ -41,10 +41,7 @@ pub struct ScanLimits {
 /// layout's own names or `blobs/sha256/<hex>` are accepted; links, devices,
 /// other directories and a repeated member name are refused, so no later
 /// entry can replace one that was already checked.
-pub fn scan_members(
-    reader: impl Read,
-    limits: &ScanLimits,
-) -> Result<BTreeMap<String, Member>> {
+pub fn scan_members(reader: impl Read, limits: &ScanLimits) -> Result<BTreeMap<String, Member>> {
     let mut tar = tar::Archive::new(reader);
     let mut members = BTreeMap::<String, Member>::new();
     let mut total = 0_u64;
@@ -122,11 +119,7 @@ pub fn scan_members(
     Ok(members)
 }
 
-pub fn member_json(
-    members: &BTreeMap<String, Member>,
-    path: &str,
-    what: &str,
-) -> Result<Value> {
+pub fn member_json(members: &BTreeMap<String, Member>, path: &str, what: &str) -> Result<Value> {
     let bytes = members
         .get(path)
         .with_context(|| format!("{what} missing"))?

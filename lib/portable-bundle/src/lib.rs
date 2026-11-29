@@ -712,5 +712,4 @@ mod tests {
             Err(PortableBundleError::UnsupportedProfile(_))
         ));
     }
-
 }
