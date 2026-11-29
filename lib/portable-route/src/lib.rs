@@ -6,9 +6,9 @@
 
 #![forbid(unsafe_code)]
 
-mod oci_user;
 pub mod oci_component_inputs;
 pub mod oci_service_group;
+mod oci_user;
 mod static_web;
 
 pub use oci_user::OciUser;

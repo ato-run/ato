@@ -25,11 +25,11 @@ mod relay;
 #[allow(dead_code)]
 mod relay_protocol;
 
-pub use connector::{ConnectorKind, DirectBridge, PortConnection, PortConnector, SharedConnector};
 /// The explicit numeric execution identity. The vocabulary lives in
 /// ato-portable-route so the portable profile validator parses the identity
 /// this Adapter launches.
 pub use ato_portable_route::OciUser;
+pub use connector::{ConnectorKind, DirectBridge, PortConnection, PortConnector, SharedConnector};
 pub use relay::{DaemonRelay, RelayDestination, RelayEvidence};
 
 use anyhow::{Context, Result, bail, ensure};
@@ -230,7 +230,6 @@ pub struct OciMount {
     pub guest_path: String,
     pub writable: bool,
 }
-
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OciSpec {
