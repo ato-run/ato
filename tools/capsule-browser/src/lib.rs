@@ -1,10 +1,11 @@
 //! Browser-side inspection of a portable application bundle (.capsule).
 //!
 //! The module decodes the bundle with ato-portable-bundle, checks the declared
-//! Contract and Derivation content addresses, and verifies every embedded OCI
-//! archive with ato-portable-validation. Closure and route-profile checks are
-//! not implemented yet, so "complete" stays false. No process, filesystem,
-//! network or runtime is linked into this crate.
+//! Contract and Derivation content addresses, verifies every embedded OCI
+//! archive, and runs the bundle-level closure validation with
+//! ato-portable-validation. The route-profile check is not implemented yet, so
+//! "complete" stays false. No process, filesystem, network or runtime is linked
+//! into this crate.
 
 use ato_computation::ContentRef;
 use ato_formation::authoring::{
@@ -15,7 +16,9 @@ use ato_portable_bundle::{
     PortableApplicationBundle, PortableBundleError, PortableBundleObjectKind,
     decode_portable_application_bundle,
 };
-use ato_portable_validation::oci_archive::verify_oci_archive;
+use ato_portable_validation::{
+    PortableApplicationError, oci_archive::verify_oci_archive, validate_bundle_closure,
+};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
@@ -206,6 +209,18 @@ pub fn inspect(bytes: &[u8]) -> Inspection {
         }
     }
     checks.oci_archives = CheckStatus::Pass;
+
+    // The CLI's bundle-level closure check: the reachable object closure, the
+    // snapshot binding and the embedded OCI archive graph for every Derivation.
+    // It repeats the archive verification the check above already ran; like the
+    // CLI, this runs it again rather than special-casing the browser's order.
+    if let Err(error) = validate_bundle_closure(&bundle) {
+        checks.closure = CheckStatus::Fail;
+        let rejected = CheckFailure::new(closure_error_code(&error), error.to_string());
+        return failed_inspection(&bundle_sha256, checks, fields, rejected);
+    }
+    checks.closure = CheckStatus::Pass;
+
     let archive_reports = archives
         .iter()
         .map(|archive| {
@@ -510,6 +525,19 @@ fn application_projection(bundle: &PortableApplicationBundle) -> Value {
     };
     application.insert("surfaces".to_owned(), json!(surfaces));
     Value::Object(application)
+}
+
+/// Stable short codes for the closure validator's error variants.
+fn closure_error_code(error: &PortableApplicationError) -> &'static str {
+    match error {
+        PortableApplicationError::Bundle(error) => format_error_code(error),
+        PortableApplicationError::Io { .. } => "io",
+        PortableApplicationError::Json(_) => "json",
+        PortableApplicationError::CapsuleToml(_) => "capsule_toml",
+        PortableApplicationError::Binding(_) => "binding",
+        PortableApplicationError::Profile(_) => "profile",
+        PortableApplicationError::Transformation { .. } => "transformation",
+    }
 }
 
 /// Stable short codes for the portable reader's error variants.
