@@ -1082,8 +1082,8 @@ fn upload(
             let url = hub::push_pinned_bytes(bytes, hub_url, *allow_loopback_http, store.root())?;
             Ok(json!({"kind":"link", "private_link":url,
             "recipient":{"derivation":derivation,"commands":[
-                if *allow_loopback_http { "ato hub pull <link> --allow-loopback-http -o app.capsule" }
-                else { "ato hub pull <link> -o app.capsule" },
+                if *allow_loopback_http { "ato share pull <link> --allow-loopback-http -o app.capsule" }
+                else { "ato share pull <link> -o app.capsule" },
                 &format!("ato run ./app.capsule --derivation {derivation}")
             ]}}))
         }
