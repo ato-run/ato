@@ -199,9 +199,14 @@ impl RuntimeHttpObservation {
 /// One certificate as presented on a port the runtime could reach.
 ///
 /// Everything here is a measured fact of this attempt. The verdict is not
-/// stored: `verify_runtime` decides it, so a receipt can only state what was
+/// stored: verify_runtime decides it, so a receipt can only state what was
 /// observed.
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// The value is serialized because a Hosted observer can run outside this
+/// process (a native TLS lane), and the receipt authority must receive the
+/// same measured shape it would have built locally.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RuntimeTlsObservation {
     /// The TLS requirement this observation answers.
     pub requirement_id: String,

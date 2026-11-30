@@ -7,18 +7,18 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, bail, ensure};
 use ato_formation::authoring::{ClientAddressTransport, HTTP_PROTOCOL, StateAccess};
 use ato_formation::preset::{AppPreset, synthesize_authoring};
-use ato_formation::verify::{
-    ContractVerificationReceipt, RuntimeHttpObservation, VerificationExecutionEvidence,
-    VerificationTargetKind,
-};
+use ato_formation::verify::{ContractVerificationReceipt, RuntimeHttpObservation};
 use ato_materializer_static_web::{
     STATIC_WEB_MANIFEST_V1_SCHEMA, StaticWebFileV1, StaticWebManifestV1, StaticWebRoutingV1,
     StaticWebSecurityV1, validate_relative_path,
 };
 use ato_objects::{PortableDependencyProfile, PortableOciArchive};
+use ato_portable_hosted::{
+    HostedError, HostedObservationWire, ValidationJob, begin_hosted_verification,
+    finish_hosted_verification_with_evidence,
+};
 use ato_runtime_attempt::verification::{
-    HTTP_OBSERVATION_METHOD, ReceiptContext, probe_tls_start, required_http_observations,
-    required_tls_observations, runtime_tls_observation, verify_observed_candidate,
+    HTTP_OBSERVATION_METHOD, probe_tls_start, runtime_tls_observation,
 };
 use base64::Engine;
 use reqwest::blocking::{Client, RequestBuilder, Response};
@@ -36,7 +36,6 @@ use crate::{
     PORTABLE_TREE_SCHEMA, PORTABLE_TREE_V2_SCHEMA, PortableRealizationKind,
     ValidatedPortableApplication, application_binding_environment_name,
     build_static_bundle_with_draft, bundle_sha256, validate_bytes_all,
-    validate_bytes_for_derivation,
 };
 
 #[derive(Debug, Clone)]
@@ -191,35 +190,21 @@ impl ValidatorAgent {
 
     /// Verify a Run the Hosted runtime already started and still owns: observe
     /// it through the API and decide K with the Runtime's common verification.
-    /// Nothing here starts, stops or cleans up the candidate; the receipt says
-    /// what this observation of it established, and nothing about its lifecycle.
+    ///
+    /// The decisions themselves live in ato-portable-hosted, which the wasm step
+    /// API also calls: this method only performs the I/O (download, relay
+    /// observations, TLS probe, ack) around the same begin/finish steps.
     fn verify_hosted(&self, job: ValidationJob) -> Result<ValidatorRunOutcome> {
         let bytes = self.api.download(&job)?;
-        if bytes.len() as u64 != job.size_bytes {
-            bail!("bundle size mismatch");
-        }
-        let transport = bundle_sha256(&bytes);
-        if transport != job.transport_digest {
-            bail!("bundle transport digest mismatch");
-        }
-        let selected_derivation_ref = job
-            .selected_derivation_ref
-            .as_deref()
-            .context("runtime job omitted selected_derivation_ref")?;
-        // K, D and the workspace identity are the validated bundle's. The job
-        // only selects one of the bundle's declared Derivations and reports the
-        // Instance snapshot the Hosted Run restored, which K's snapshot
-        // observation is decided against.
-        let (_, validated) = validate_bytes_for_derivation(&bytes, selected_derivation_ref)?;
-        let spec = validated.attempt_spec(job.instance_snapshot_ref.as_deref());
+        let begin = begin_hosted_verification(&job, &bytes)?;
         // Observations go through the Hosted relay, so a Run that is briefly
-        // unreachable is a retryable condition of the relay — not the app's
+        // unreachable is a retryable condition of the relay - not the app's
         // Contract failing and not a reason to kill this agent. Retry inside
         // the job's remaining budget; when it runs out, report the attempt as
         // abandoned so the control plane can judge it honestly.
         let deadline = retry_deadline(&job, Duration::from_secs(6 * 60));
         let mut http = Vec::new();
-        for required in required_http_observations(&spec) {
+        for required in &begin.required_http_observations {
             let observed = match with_retry(deadline, || {
                 self.api.observe(
                     &job,
@@ -264,7 +249,7 @@ impl ValidatorAgent {
         // which the control plane names. An endpoint the job does not supply is
         // never guessed at: the requirement stays unobserved and fails closed.
         let mut tls = Vec::new();
-        for required in required_tls_observations(&spec) {
+        for required in &begin.required_tls_observations {
             let Some(endpoint) = job
                 .tcp_endpoints
                 .iter()
@@ -283,7 +268,7 @@ impl ValidatorAgent {
                     Duration::from_secs(10),
                     ato_tls_observe::TrustAnchors::PublicRoots,
                 )
-                .map(|facts| runtime_tls_observation(&required, facts))
+                .map(|facts| runtime_tls_observation(required, facts))
                 .map_err(|error| RetryableFailure::retryable(error.to_string(), None))
             }) {
                 Ok(observed) => observed,
@@ -309,92 +294,32 @@ impl ValidatorAgent {
             };
             tls.push(observed);
         }
-        let mut execution =
-            job.execution_evidence
-                .clone()
-                .unwrap_or(VerificationExecutionEvidence {
-                    realization: job
-                        .realization
-                        .clone()
-                        .unwrap_or_else(|| "static_web".to_owned()),
-                    runtime_executable: None,
-                    runtime_version: None,
-                    pid: None,
-                    container_id: None,
-                    image: None,
-                    platform: None,
-                    endpoint: None,
-                    run_id: None,
-                    lease_id: None,
-                    attempt_id: None,
-                    request_id: None,
-                    dependency_fetches: Vec::new(),
-                    portability_profile: None,
-                    embedded_oci_image_loaded: None,
-                    services: Vec::new(),
-                    ..Default::default()
-                });
-        execution.endpoint = job.endpoint.clone();
-        execution.lease_id = job.lease_id.clone();
-        execution.attempt_id = job.attempt_id.clone();
-        let point = verify_observed_candidate(
-            &spec,
-            http,
-            // Hosted validation observes through a GET-only relay; it cannot
-            // execute a Scenario in v1, so a scenario requirement fails
-            // closed as unobserved instead of being claimed.
-            Vec::new(),
-            tls,
-            execution,
-            &ReceiptContext {
-                target: VerificationTargetKind::AtoRunHosted,
-                bundle_sha256: Some(&transport),
-                // The Hosted receipt is schema /1 — or /3 when it carries
-                // certificate evidence — and never names a dependency
-                // profile, whatever the transport declares.
-                portability_profile: None,
-                run_id: job.run_id.as_deref(),
-            },
-        );
-        // The receipt leaves this process only if it is internally consistent
-        // with the frozen K and the attempt it names: certificate evidence must
-        // belong to THIS requirement, a satisfied TLS verdict must be a public,
-        // unexpired, completed observation, and the observation set must be
-        // exactly K's. This is the same Rust authority the receiver uses.
-        let assignment = ato_formation::receipt::ReceiptAssignment {
-            contract: spec.contract,
-            contract_ref: spec.contract_ref,
-            derivation_ref: spec.derivation_ref,
-            attempt_id: job
-                .attempt_id
-                .as_deref()
-                .context("runtime job omitted attempt_id")?,
-            request_id: None,
-        };
-        if let Err(rejection) = ato_formation::receipt::accept_receipt(&assignment, &point.receipt)
-        {
-            let code = "receipt_inconsistent";
-            if let Err(report_error) = self.api.report_runtime_failure(
-                &job,
-                code,
-                &format!("{}: {}", rejection.code, rejection.detail),
-            ) {
-                eprintln!(
-                    "[validator] could not report {code} for {}: {report_error:#}",
-                    job.job_id
-                );
-            }
-            return Ok(ValidatorRunOutcome::HostedAbandoned {
-                bundle_id: job.bundle_id.clone(),
-                failure_code: code.to_owned(),
-            });
-        }
+        let outcome =
+            match finish_hosted_verification_with_evidence(begin.state.as_bytes(), http, tls) {
+                Ok(outcome) => outcome,
+                Err(HostedError::ReceiptInconsistent { code, detail }) => {
+                    let message = format!("{code}: {detail}");
+                    let code = "receipt_inconsistent";
+                    if let Err(report_error) = self.api.report_runtime_failure(&job, code, &message)
+                    {
+                        eprintln!(
+                            "[validator] could not report {code} for {}: {report_error:#}",
+                            job.job_id
+                        );
+                    }
+                    return Ok(ValidatorRunOutcome::HostedAbandoned {
+                        bundle_id: job.bundle_id.clone(),
+                        failure_code: code.to_owned(),
+                    });
+                }
+                Err(error) => return Err(error.into()),
+            };
         // Publication has a separate ingress-protection gate. Ask the control
         // plane to probe this exact live Run while this claim is still held;
         // it persists the result independently of the Contract receipt. Older
         // control planes may not implement the endpoint, and a failed probe
         // must not change an otherwise valid private Run's Contract verdict.
-        if point.receipt.fully_satisfied
+        if outcome.receipt.fully_satisfied
             && job.run_id.is_some()
             && job.lease_id.is_some()
             && deadline.saturating_duration_since(Instant::now()) > Duration::from_secs(10)
@@ -402,10 +327,10 @@ impl ValidatorAgent {
         {
             eprintln!("[validator] ingress protection was not recorded: {error}");
         }
-        self.api.ack_runtime(&job, &point.receipt)?;
+        self.api.ack_runtime(&job, &outcome.receipt)?;
         Ok(ValidatorRunOutcome::HostedVerified {
             bundle_id: job.bundle_id,
-            fully_satisfied: point.receipt.fully_satisfied,
+            fully_satisfied: outcome.fully_satisfied,
         })
     }
 
@@ -1950,63 +1875,6 @@ struct ExportOutputPreparation {
     upload_headers: BTreeMap<String, String>,
 }
 
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ValidationJob {
-    job_id: String,
-    claim_id: String,
-    #[allow(dead_code)]
-    claim_expires_at: String,
-    /// Remaining time before the control plane judges the attempt expired.
-    /// Computed by the API from the job deadline so the agent needs no clock
-    /// parsing of its own. Absent on an older API: the local cap below applies.
-    #[serde(default)]
-    retry_budget_ms: Option<u64>,
-    bundle_id: String,
-    transport_digest: String,
-    size_bytes: u64,
-    #[serde(default)]
-    #[allow(dead_code)]
-    claimed_parent_root: Option<String>,
-    download_url: String,
-    #[serde(default)]
-    observe_url: Option<String>,
-    #[serde(default)]
-    selected_derivation_ref: Option<String>,
-    #[serde(default)]
-    run_id: Option<String>,
-    #[serde(default)]
-    lease_id: Option<String>,
-    #[serde(default)]
-    attempt_id: Option<String>,
-    #[serde(default)]
-    #[allow(dead_code)]
-    execution_id: Option<String>,
-    #[serde(default)]
-    realization: Option<String>,
-    #[serde(default)]
-    endpoint: Option<String>,
-    #[serde(default)]
-    execution_evidence: Option<VerificationExecutionEvidence>,
-    #[serde(default)]
-    instance_snapshot_ref: Option<String>,
-    /// Public fixed-TCP endpoints for observations that are not HTTP, by
-    /// logical Port. Supplied by the control plane; an observation that needs
-    /// one of these and does not find it stays unobserved.
-    #[serde(default)]
-    tcp_endpoints: Vec<HostedTcpEndpoint>,
-}
-
-/// One public fixed-TCP endpoint of the Run being observed.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct HostedTcpEndpoint {
-    /// The logical Port this address serves.
-    port: String,
-    /// `host:port` the observation connects to.
-    address: String,
-}
-
 /// The address a TCP observation connects to, resolved once.
 fn endpoint_address(value: &str) -> Option<std::net::SocketAddr> {
     use std::net::ToSocketAddrs;
@@ -2014,18 +1882,6 @@ fn endpoint_address(value: &str) -> Option<std::net::SocketAddr> {
     let port = port.parse::<u16>().ok()?;
     let host = host.trim_start_matches('[').trim_end_matches(']');
     (host, port).to_socket_addrs().ok()?.next()
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct HostedObservationWire {
-    port: String,
-    method: String,
-    path: String,
-    status: u16,
-    body_base64: String,
-    #[allow(dead_code)]
-    instance_id: String,
 }
 
 /// Why one HTTP call could not produce a verdict, and whether waiting could

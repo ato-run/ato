@@ -20,6 +20,7 @@ name = "ato_ipc"
 path = "src/lib.rs"
 
 [dependencies]
+ato-portable-route = { path = "../portable-route", version = "0.1.0" }
 dirs = "5.0"
 serde = { version = "1.0", features = ["derive"] }
 # The net control wire types surface a `serde_json::Error` variant in their

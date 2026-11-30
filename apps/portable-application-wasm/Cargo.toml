@@ -1,0 +1,23 @@
+[package]
+name = "ato-portable-application-wasm"
+version = "0.1.0"
+edition = "2024"
+license = "MPL-2.0"
+description = "WebAssembly step API for the portable validator's Rust decisions"
+homepage = "https://ato.run"
+repository = "https://github.com/ato-run/ato"
+
+[package.metadata.dist]
+dist = false
+
+[package.metadata.ato-architecture]
+layer = "app"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+ato-portable-hosted = { path = "../../lib/portable-hosted", version = "0.1.0" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+wasm-bindgen = "0.2"

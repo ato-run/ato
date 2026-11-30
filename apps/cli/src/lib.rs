@@ -73,8 +73,8 @@ use ato_portable_application::portability_plan::{PortableExportProfile, plan_por
 use ato_portable_application::state_continuity::StateMigrationApproval;
 use ato_portable_application::{
     PortableRealizationKind, StaticApplicationAsset, StaticApplicationState,
-    ValidatedPortableApplication, build_authored_bundle_v2, bundle_sha256,
-    resolve_application_bindings, validate_bundle_for_derivation,
+    ValidatedPortableApplication, ValidatedPortableApplicationExt, build_authored_bundle_v2,
+    bundle_sha256, resolve_application_bindings, validate_bundle_for_derivation,
 };
 use ato_realization_planner::{
     MaterializationCandidate, Placement, PlannerPolicy, RealizationPlanner, TargetEnvironment,

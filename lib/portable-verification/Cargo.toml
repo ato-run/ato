@@ -1,0 +1,22 @@
+[package]
+name = "ato-portable-verification"
+version = "0.1.0"
+edition = "2024"
+license = "MPL-2.0"
+description = "Pure attempt verification and receipt decisions, buildable for wasm32"
+homepage = "https://ato.run"
+repository = "https://github.com/ato-run/ato"
+
+[package.metadata.dist]
+dist = false
+
+[package.metadata.ato-architecture]
+layer = "portable"
+
+[dependencies]
+ato-formation = { path = "../formation", version = "0.1.0", default-features = false }
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
+
+[dev-dependencies]
+serde_json = "1"

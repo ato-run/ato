@@ -42,7 +42,12 @@ pub mod realize;
 pub mod resource_boundary;
 pub mod retained;
 pub mod scenario;
-pub mod spec;
+/// The attempt a Runtime makes: which K and which D, and the facts the
+/// Contract's observations need. The value is pure; it lives in
+/// ato-portable-verification so the wasm validator builds the same spec.
+pub mod spec {
+    pub use ato_portable_verification::spec::*;
+}
 pub mod startup;
 pub mod state_bindings;
 pub mod static_lane;

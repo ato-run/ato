@@ -48,6 +48,12 @@ members = [
     "tools/runtime-image-ledger",
     "lib/ipc",
     "lib/host-control",
+    "lib/portable-bundle",
+    "lib/portable-route",
+    "lib/portable-validation",
+    "lib/portable-verification",
+    "lib/portable-hosted",
+    "apps/portable-application-wasm",
     "services/netd",
     "services/capsulehub",
     "services/coordinator",
@@ -92,6 +98,16 @@ codegen-units = 1
 # Only the receipt-authority WASM artifact uses this profile. Native runtime
 # builds retain their existing optimization/debug settings.
 [profile.receipt-wasm]
+inherits = "release"
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+# Only the portable validator WASM artifact uses this profile; it mirrors
+# `receipt-wasm` and keeps native builds on their existing settings.
+[profile.validator-wasm]
 inherits = "release"
 opt-level = "s"
 lto = true

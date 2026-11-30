@@ -15,7 +15,8 @@ use ato_portable_application::portable_run::{
     NativeSourceConsent, PortableBundleExecutor, PortableRunContext, run_authorization,
 };
 use ato_portable_application::{
-    PortableRealizationKind, bundle_sha256, resolve_application_bindings,
+    PortableRealizationKind, ValidatedPortableApplicationExt, bundle_sha256,
+    resolve_application_bindings,
 };
 use ato_runtime_attempt::attempt::{AttemptRequest, Continuation, ReceiptContext, run_attempt};
 use ato_runtime_attempt::browser_verify::{BrowserVerification, BrowserVerifierCommand};

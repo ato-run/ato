@@ -1,0 +1,21 @@
+[package]
+name = "ato-portable-route"
+version = "0.1.0"
+edition = "2024"
+license = "MPL-2.0"
+description = "Pure route vocabulary shared by portable profile validation and its Adapters"
+homepage = "https://ato.run"
+repository = "https://github.com/ato-run/ato"
+
+[package.metadata.dist]
+dist = false
+
+[package.metadata.ato-architecture]
+layer = "portable"
+
+[dependencies]
+anyhow = "1"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "2.0"
+unicode-normalization = "0.1"

@@ -101,23 +101,33 @@ fn layer(package: &Package) -> Option<&str> {
 fn allowed(source: &str, target: &str) -> bool {
     match source {
         "computation" => false,
-        "objects" => target == "computation",
+        "objects" => matches!(target, "computation" | "portable"),
         "kernel" => matches!(target, "computation" | "objects"),
         "compose" => matches!(target, "computation" | "kernel" | "objects"),
-        "ipc" => target == "computation",
+        "ipc" => matches!(target, "computation" | "portable"),
         "adapter-api" => matches!(target, "computation" | "objects"),
         "materializer-api" => matches!(target, "adapter-api" | "computation" | "objects"),
         "player" => matches!(target, "adapter-api" | "objects"),
         "adapter" => matches!(
             target,
-            "adapter-api" | "computation" | "objects" | "ipc" | "record-writer"
+            "adapter-api" | "computation" | "objects" | "ipc" | "portable" | "record-writer"
         ),
         "materializer" => matches!(
             target,
-            "adapter-api" | "materializer-api" | "computation" | "objects"
+            "adapter-api" | "materializer-api" | "computation" | "objects" | "portable"
         ),
         "record-writer" => matches!(target, "adapter-api" | "computation" | "objects"),
         "contract-verifier" => matches!(target, "materializer-api" | "computation" | "objects"),
+        // Pure portable-application format and validation code: it must build
+        // for wasm32, so it reads identity and formation values without
+        // reaching persistence, adapters, materializers, runtime or an app.
+        // `objects` embeds the transport reader as the portable v3/v4 format.
+        // The ipc, adapter and materializer layers may depend on it because
+        // the same code checks the declared route shape before a Run in the
+        // browser and again at admission; they re-export that vocabulary, so
+        // there is one implementation and no layer above it is reached from
+        // here.
+        "portable" => matches!(target, "computation" | "lib" | "portable"),
         "planner" => matches!(
             target,
             "adapter-api" | "materializer-api" | "player" | "computation" | "objects"
@@ -125,7 +135,10 @@ fn allowed(source: &str, target: &str) -> bool {
         "service" => matches!(target, "computation" | "objects" | "ipc"),
         // The Runtime's shared attempt (admission, launch, observation,
         // receipt): used by every app that executes a Derivation, so it may
-        // use the layers below it and never an app.
+        // use the layers below it and never an app. The pure attempt spec and
+        // verification point live in the portable layer so the wasm validator
+        // runs the same code; the runtime re-exports them and keeps its TLS
+        // and I/O adapters here.
         "runtime" => matches!(
             target,
             "lib"
@@ -136,6 +149,7 @@ fn allowed(source: &str, target: &str) -> bool {
                 | "adapter-api"
                 | "materializer"
                 | "materializer-api"
+                | "portable"
         ),
         "app" | "tool" => true,
         _ => false,

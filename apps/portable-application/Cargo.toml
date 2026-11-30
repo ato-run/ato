@@ -25,6 +25,8 @@ ato-formation = { path = "../../lib/formation", version = "0.1.0" }
 ato-ipc = { path = "../../lib/ipc", version = "0.1.0" }
 ato-materializer-static-web = { path = "../../extensions/materializers/static-web", version = "0.1.0" }
 ato-objects = { path = "../../lib/objects", version = "0.1.0" }
+ato-portable-hosted = { path = "../../lib/portable-hosted", version = "0.1.0" }
+ato-portable-validation = { path = "../../lib/portable-validation", version = "0.1.0" }
 ato-pty-host = { path = "../../lib/pty-host", version = "0.1.0" }
 ato-sandbox = { path = "../../lib/sandbox", version = "0.1.0" }
 ato-runtime-attempt = { path = "../../lib/runtime-attempt", version = "0.1.0" }
@@ -46,3 +48,7 @@ thiserror = "2"
 tokio = { version = "1", features = ["rt-multi-thread", "net", "sync", "time", "macros"] }
 
 [dev-dependencies]
+# The Hosted wasm step API runs natively in the parity test: the same fixture
+# job goes through the real native agent and through the wasm-exported steps.
+ato-portable-application-wasm = { path = "../portable-application-wasm", version = "0.1.0" }
+ato-portable-verification = { path = "../../lib/portable-verification", version = "0.1.0" }

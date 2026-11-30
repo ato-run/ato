@@ -26,6 +26,7 @@ ato-adapter-process = { path = "../../extensions/adapters/process", version = "0
 ato-formation = { path = "../formation", version = "0.1.0" }
 ato-ipc = { path = "../ipc", version = "0.1.0" }
 ato-materializer-static-web = { path = "../../extensions/materializers/static-web", version = "0.1.0" }
+ato-portable-verification = { path = "../portable-verification", version = "0.1.0" }
 ato-sandbox = { path = "../sandbox", version = "0.1.0" }
 ato-tls-observe = { path = "../tls-observe", version = "0.1.0" }
 base64 = "0.22"
