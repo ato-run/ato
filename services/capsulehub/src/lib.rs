@@ -12,7 +12,7 @@
 //! - makes no Capsule identity, Contract, or admission decision.
 //!
 //! Client-side formed-capsule validation is a separate trust boundary owned by
-//! the `ato hub push` / `ato hub pull` client (see the Capsulehub RFC).
+//! the `ato share push` / `ato share pull` client (see the Capsulehub RFC).
 //!
 //! The official ato.run/capsulehub deployment is this same binary.
 //!

@@ -106,9 +106,10 @@ use ato_local_execution::{
 };
 
 const SHARE_HELP: &str = "Encrypted link
-  ato hub push ./app.capsule --hub-url https://hub.example
+  ato share push ./app.capsule --hub-url https://hub.example
   The bundle is encrypted on this machine. Keep the full link private.
-  The recipient uses ato hub pull '<LINK>' -o app.capsule. The hub may require a token.
+  The recipient uses ato share pull '<LINK>' -o app.capsule. The hub may require a token.
+  ato hub push and ato hub pull remain as deprecated aliases.
 
 Public listing
   ato hub publish ./app.capsule --name owner/app
@@ -119,12 +120,24 @@ Authored project upload
   Sends the project's object graph to the API using Ato login or a token.
   The API receives the graph objects. Visibility controls access and the command writes an upload receipt.\n\nBrowse published apps at https://ato.run/capsules.";
 
+const HUB_HELP: &str = "Public listing
+  ato hub publish ./app.capsule --name owner/app
+  Requires Ato login or a publisher token. Anyone can run capsules/owner/app.
+
+Encrypted link
+  ato hub push and ato hub pull are deprecated aliases. Use ato share push and
+  ato share pull instead; the encrypted store and the link format are unchanged.
+
+Authored project upload
+  ato upload ./project --api-url https://api.ato.run --visibility private
+  Sends the project's object graph to the API using Ato login or a token.\n\nBrowse published apps at https://ato.run/capsules.";
+
 #[derive(Parser)]
 #[command(
     name = "ato",
     version,
     about = "Run, create, and share Capsule applications",
-    long_about = "Run, create, and share Capsule applications.\n\nOpen an app:      ato run ./application.capsule\nManage app data:  ato app storage\nBuild from HTML:  ato form ./site --out ./formed\nShare a bundle:   ato hub push ./application.capsule --hub-url <URL>"
+    long_about = "Run, create, and share Capsule applications.\n\nOpen an app:      ato run ./application.capsule\nManage app data:  ato app storage\nBuild from HTML:  ato form ./site --out ./formed\nShare a bundle:   ato share push ./application.capsule --hub-url <URL>"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -162,9 +175,17 @@ enum Commands {
     /// Operate execution hosts and their Model Sets.
     #[command(subcommand)]
     Runtime(RuntimeCommands),
-    /// Share encrypted links or publish apps to the public Hub.
+    /// Share an encrypted private link to a `.capsule` bundle.
     #[command(
         after_long_help = SHARE_HELP
+    )]
+    Share {
+        #[command(subcommand)]
+        command: hub::ShareCommands,
+    },
+    /// Publish apps to the public Hub. Push and Pull are deprecated aliases.
+    #[command(
+        after_long_help = HUB_HELP
     )]
     Hub {
         #[command(subcommand)]
@@ -1142,6 +1163,7 @@ fn command_with_help(full: bool) -> clap::Command {
                 "Create and share",
                 &[
                     "form",
+                    "share",
                     "publish",
                     "formation",
                     "form-preview",
@@ -1173,7 +1195,10 @@ fn command_with_help(full: bool) -> clap::Command {
             ("CLI information", &["version"]),
         ]
     } else {
-        &[("Main commands", &["run", "app", "form", "hub", "login"])]
+        &[(
+            "Main commands",
+            &["run", "app", "form", "share", "hub", "login"],
+        )]
     };
     let public: BTreeMap<_, _> = command
         .get_subcommands()
@@ -1302,6 +1327,7 @@ pub fn run() -> Result<()> {
         Commands::Export(args) => export_portable(args),
         Commands::Login(args) => login(args),
         Commands::Upload(args) => upload(args),
+        Commands::Share { command } => hub::run_share(command),
         Commands::Hub { command } => hub::run(command),
         Commands::Publish(command) => publication::run(command),
         Commands::Form(args) => build_formation(*args),
