@@ -1285,10 +1285,28 @@ pub fn build_static_bundle_with_schema(
     title: &str,
     tree_schema: &str,
 ) -> Result<(Vec<u8>, PortableApplicationBundle), PortableApplicationError> {
+    let draft = read_authoring_draft(source_root)?;
+    build_static_bundle_with_draft(source_root, title, tree_schema, draft)
+}
+
+/// Static packer that binds an already-formed authoring draft instead of
+/// reading `capsule.toml` from the source root.
+///
+/// This is the same compiler as [`build_static_bundle_with_schema`]: a draft
+/// is authoring input whichever frontend produced it, and a Preset is only a
+/// synthesizer of that same pair (see `ato_formation::preset`). A source with
+/// no manifest, such as a single HTML file or a folder of static files, can
+/// therefore be packed without hand-writing a `capsule.toml` that only
+/// restates the preset.
+pub fn build_static_bundle_with_draft(
+    source_root: &Path,
+    title: &str,
+    tree_schema: &str,
+    draft: AuthoringDraft,
+) -> Result<(Vec<u8>, PortableApplicationBundle), PortableApplicationError> {
     if title.trim().is_empty() {
         return Err(profile("application title must not be empty"));
     }
-    let draft = read_authoring_draft(source_root)?;
     let (mut objects, tree_ref) = build_portable_tree_with_schema(source_root, tree_schema, &[])?;
     let (contract, derivation) = bind(
         &draft,
@@ -6407,6 +6425,167 @@ status = 200
         let validated = validate_bundle(&bundle).unwrap();
         assert_eq!(validated.application.title, "Portable Todo");
         assert_eq!(validated.realization, PortableRealizationKind::StaticWeb);
+    }
+
+    #[test]
+    fn preset_single_html_build_is_deterministic_and_fully_validated() {
+        use ato_formation::preset::{AppPreset, synthesize_authoring};
+
+        let tree = tempfile::tempdir().unwrap();
+        fs::write(
+            tree.path().join("index.html"),
+            "<!doctype html><h1>Preset app</h1>",
+        )
+        .unwrap();
+        let draft = synthesize_authoring(AppPreset::SingleHtml);
+        let (left, bundle) = build_static_bundle_with_draft(
+            tree.path(),
+            "Preset app",
+            PORTABLE_TREE_SCHEMA,
+            draft.clone(),
+        )
+        .unwrap();
+        let (right, _) =
+            build_static_bundle_with_draft(tree.path(), "Preset app", PORTABLE_TREE_SCHEMA, draft)
+                .unwrap();
+        assert_eq!(
+            left, right,
+            "the same tree and preset must pack identically"
+        );
+        let validated = validate_bundle(&bundle).unwrap();
+        assert_eq!(validated.application.title, "Preset app");
+        assert_eq!(validated.realization, PortableRealizationKind::StaticWeb);
+        assert_eq!(
+            validated
+                .tree
+                .entries
+                .iter()
+                .map(|entry| entry.path.as_str())
+                .collect::<Vec<_>>(),
+            vec!["index.html"]
+        );
+    }
+
+    #[test]
+    fn preset_static_files_preset_carries_the_whole_tree() {
+        use ato_formation::preset::{AppPreset, synthesize_authoring};
+
+        let tree = tempfile::tempdir().unwrap();
+        fs::write(
+            tree.path().join("index.html"),
+            "<!doctype html><h1>Site</h1>",
+        )
+        .unwrap();
+        fs::write(tree.path().join("style.css"), "h1 { color: red }").unwrap();
+        let (bytes, bundle) = build_static_bundle_with_draft(
+            tree.path(),
+            "Site",
+            PORTABLE_TREE_SCHEMA,
+            synthesize_authoring(AppPreset::StaticFiles),
+        )
+        .unwrap();
+        let (_, validated) = validate_bytes(&bytes).unwrap();
+        assert_eq!(validated.realization, PortableRealizationKind::StaticWeb);
+        assert_eq!(
+            validated
+                .tree
+                .entries
+                .iter()
+                .map(|entry| entry.path.as_str())
+                .collect::<Vec<_>>(),
+            vec!["index.html", "style.css"]
+        );
+        let (again, _) = build_static_bundle_with_draft(
+            tree.path(),
+            "Site",
+            PORTABLE_TREE_SCHEMA,
+            synthesize_authoring(AppPreset::StaticFiles),
+        )
+        .unwrap();
+        assert_eq!(
+            bytes, again,
+            "the same tree and preset must pack identically"
+        );
+        assert!(bundle.index.root_contract_ref.starts_with("sha256:"));
+    }
+
+    /// A Preset is a synthesizer of the same authoring pair an author can write
+    /// by hand, so the two frontends must form one Capsule, not two.
+    #[test]
+    fn preset_draft_binds_the_same_contract_as_a_hand_written_manifest() {
+        use ato_formation::preset::{AppPreset, synthesize_authoring};
+
+        const MANIFEST: &str = r#"schema = "ato.capsule/1"
+
+[[input]]
+id = "workspace"
+use = "ato.workspace@1"
+path = "."
+
+[[derive.step]]
+id = "site"
+use = "ato.browser@1"
+op = "serve"
+source = "workspace"
+entry = "index.html"
+spa_fallback = false
+
+[[port]]
+id = "app.http"
+use = "ato.http@1"
+from = "site"
+
+[[contract.require]]
+id = "root"
+use = "ato.contract.http@1"
+port = "app.http"
+method = "GET"
+path = "/"
+
+[contract.require.expect]
+status = 200
+
+[[contract.require]]
+id = "source-identity"
+use = "ato.contract.workspace@1"
+input = "workspace"
+
+[contract.require.expect]
+digest = "capture"
+"#;
+
+        let preset_tree = tempfile::tempdir().unwrap();
+        fs::write(
+            preset_tree.path().join("index.html"),
+            "<!doctype html><h1>Same app</h1>",
+        )
+        .unwrap();
+        let handwritten_tree = tempfile::tempdir().unwrap();
+        fs::write(
+            handwritten_tree.path().join("index.html"),
+            "<!doctype html><h1>Same app</h1>",
+        )
+        .unwrap();
+        fs::write(handwritten_tree.path().join(CAPSULE_FILE_NAME), MANIFEST).unwrap();
+
+        let (preset_bytes, preset_bundle) = build_static_bundle_with_draft(
+            preset_tree.path(),
+            "Same app",
+            PORTABLE_TREE_SCHEMA,
+            synthesize_authoring(AppPreset::SingleHtml),
+        )
+        .unwrap();
+        let (hand_bytes, hand_bundle) =
+            build_static_bundle(handwritten_tree.path(), "Same app").unwrap();
+        assert_eq!(
+            preset_bundle.index.root_contract_ref, hand_bundle.index.root_contract_ref,
+            "a Preset and a manifest that say the same thing must form the same Contract"
+        );
+        assert_eq!(
+            preset_bundle.index.derivations,
+            hand_bundle.index.derivations
+        );
+        assert_eq!(preset_bytes, hand_bytes);
     }
 
     #[test]

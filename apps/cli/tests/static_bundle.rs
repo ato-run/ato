@@ -122,6 +122,98 @@ fn refuses_a_directory_without_an_authoring_file() {
     );
 }
 
+#[test]
+fn packs_a_single_html_source_from_a_preset_and_runs_it() {
+    let root = tempfile::tempdir().expect("temporary root");
+    let source = root.path().join("site");
+    fs::create_dir(&source).unwrap();
+    fs::write(
+        source.join("index.html"),
+        "<!doctype html><h1>Preset app</h1>",
+    )
+    .unwrap();
+    let capsule = root.path().join("preset.capsule");
+    let packed = ato()
+        .args([
+            "__static-bundle",
+            source.to_str().unwrap(),
+            "--title",
+            "Preset app",
+            "-o",
+            capsule.to_str().unwrap(),
+            "--preset",
+            "single-html",
+        ])
+        .output()
+        .expect("ato __static-bundle runs");
+    assert!(
+        packed.status.success(),
+        "packing a preset source must succeed: {}",
+        String::from_utf8_lossy(&packed.stderr)
+    );
+    assert!(capsule.exists(), "the packed bundle exists");
+    // `ato run --no-open` is the existing static-web end-to-end: the Run
+    // observes the app over real loopback HTTP and writes the Contract
+    // receipt. The preset's root observation must be a real 200, not a claim.
+    let home = root.path().join("home");
+    let receipt_path = root.path().join("receipt.json");
+    let run = ato()
+        .env("ATO_HOME", &home)
+        .arg("run")
+        .arg(&capsule)
+        .arg("--no-open")
+        .arg("--verification-receipt")
+        .arg(&receipt_path)
+        .output()
+        .expect("ato run runs");
+    assert!(
+        run.status.success(),
+        "the packed preset app must run: stdout={} stderr={}",
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let receipt: serde_json::Value =
+        serde_json::from_slice(&fs::read(&receipt_path).expect("receipt exists")).unwrap();
+    assert_eq!(receipt["fully_satisfied"], true);
+    let root_observation = receipt["observations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|observation| observation["id"] == "root")
+        .expect("the preset's root observation is in the receipt");
+    assert_eq!(root_observation["outcome"], "satisfied");
+    assert_eq!(root_observation["evidence"]["status"], 200);
+}
+
+#[test]
+fn refuses_a_preset_when_the_source_has_a_manifest() {
+    let output_dir = tempfile::tempdir().expect("temporary output directory");
+    let output = output_dir.path().join("static.capsule");
+    let run = ato()
+        .args([
+            "__static-bundle",
+            sample().to_str().unwrap(),
+            "--title",
+            "Manifest and preset",
+            "-o",
+            output.to_str().unwrap(),
+            "--preset",
+            "static-files",
+        ])
+        .output()
+        .expect("ato __static-bundle runs");
+    assert!(
+        !run.status.success(),
+        "--preset on a sourced manifest must be refused"
+    );
+    let stderr = String::from_utf8_lossy(&run.stderr);
+    assert!(
+        stderr.contains("--preset is only for a source without capsule.toml"),
+        "{stderr}"
+    );
+    assert!(!output.exists(), "no bundle may be written on refusal");
+}
+
 fn copy_dir(src: &Path, dst: &Path) {
     fs::create_dir_all(dst).unwrap();
     for entry in fs::read_dir(src).unwrap() {

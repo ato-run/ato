@@ -6,13 +6,14 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail, ensure};
 use ato_formation::authoring::{ClientAddressTransport, HTTP_PROTOCOL, StateAccess};
+use ato_formation::preset::{AppPreset, synthesize_authoring};
 use ato_formation::verify::{
     ContractVerificationReceipt, RuntimeHttpObservation, VerificationExecutionEvidence,
     VerificationTargetKind,
 };
 use ato_materializer_static_web::{
     STATIC_WEB_MANIFEST_V1_SCHEMA, StaticWebFileV1, StaticWebManifestV1, StaticWebRoutingV1,
-    StaticWebSecurityV1,
+    StaticWebSecurityV1, validate_relative_path,
 };
 use ato_objects::{PortableDependencyProfile, PortableOciArchive};
 use ato_runtime_attempt::verification::{
@@ -32,8 +33,10 @@ use crate::instance_snapshot::{
     InstanceSnapshotAssetBindingV1, InstanceSnapshotV1, validated_snapshot,
 };
 use crate::{
-    PortableRealizationKind, ValidatedPortableApplication, application_binding_environment_name,
-    bundle_sha256, validate_bytes_all, validate_bytes_for_derivation,
+    PORTABLE_TREE_SCHEMA, PORTABLE_TREE_V2_SCHEMA, PortableRealizationKind,
+    ValidatedPortableApplication, application_binding_environment_name,
+    build_static_bundle_with_draft, bundle_sha256, validate_bytes_all,
+    validate_bytes_for_derivation,
 };
 
 #[derive(Debug, Clone)]
@@ -408,12 +411,25 @@ impl ValidatorAgent {
 
     fn export_hosted(&self, job: ExportJob) -> Result<ValidatorRunOutcome> {
         let result = (|| -> Result<(Vec<u8>, ato_objects::PortableApplicationBundle)> {
-            let source_bytes = self.api.download_export_source(&job)?;
-            if source_bytes.len() as u64 != job.source_size_bytes
-                || bundle_sha256(&source_bytes) != job.source_bundle_sha256
-            {
-                bail!("export source bundle digest/size mismatch");
-            }
+            // The source is named explicitly; a bundle and a static
+            // materialization are different transports, never a fallback for
+            // one another.
+            let source_bytes = match job.export_source()? {
+                ExportSource::Bundle {
+                    sha256,
+                    size_bytes,
+                    download_url,
+                } => {
+                    let bytes = self.api.download_export_source(&job, &download_url)?;
+                    if bytes.len() as u64 != size_bytes || bundle_sha256(&bytes) != sha256 {
+                        bail!("export source bundle digest/size mismatch");
+                    }
+                    bytes
+                }
+                ExportSource::StaticMaterialization(source) => {
+                    self.form_static_source_bundle(&job, &source)?
+                }
+            };
             let source = portable_bundle_from_bytes(&source_bytes)?;
             let (source, external_sources) = match job.portability {
                 PortableDependencyProfile::Thin => {
@@ -471,6 +487,64 @@ impl ValidatorAgent {
                 })
             }
         }
+    }
+
+    /// Form the v3 source bundle for a static materialization: download
+    /// exactly the files the job declared, verify each against its declared
+    /// digest and size, then bind the tree with the App Preset the
+    /// materialization fits. From here on this is the pipeline a bundle source
+    /// goes through, unchanged.
+    fn form_static_source_bundle(
+        &self,
+        job: &ExportJob,
+        source: &StaticMaterializationSource,
+    ) -> Result<Vec<u8>> {
+        let workspace = tempfile::TempDir::new().context("create static export workspace")?;
+        for file in &source.files {
+            let bytes = self
+                .api
+                .download_static_source_file(job, &file.download_url)?;
+            if bytes.len() as u64 != file.size_bytes {
+                bail!("static source file `{}` size mismatch", file.path);
+            }
+            if bundle_sha256(&bytes) != file.sha256 {
+                bail!("static source file `{}` digest mismatch", file.path);
+            }
+            let target = workspace.path().join(&file.path);
+            if let Some(parent) = target.parent() {
+                std::fs::create_dir_all(parent)
+                    .with_context(|| format!("create directory for `{}`", file.path))?;
+            }
+            std::fs::write(&target, &bytes)
+                .with_context(|| format!("write static source file `{}`", file.path))?;
+        }
+        // Exactly one file that is the entry is the `single-html/v1` shape;
+        // any other tree is `static-files/v1`. These are the same presets the
+        // CLI offers, not a new default.
+        let preset = if source.files.len() == 1 && source.files[0].path == source.entry {
+            AppPreset::SingleHtml
+        } else {
+            AppPreset::StaticFiles
+        };
+        let mut draft = synthesize_authoring(preset);
+        let step = draft
+            .derivation
+            .steps
+            .first_mut()
+            .context("the synthesized preset carries no serving step")?;
+        // The materialization's entry and fallback are the delivered
+        // behaviour; the preset's `index.html`/`false` are only its canonical
+        // defaults.
+        step.entry = Some(source.entry.clone());
+        step.spa_fallback = Some(source.spa_fallback);
+        let tree_schema = match source.tree_schema {
+            2 => PORTABLE_TREE_V2_SCHEMA,
+            _ => PORTABLE_TREE_SCHEMA,
+        };
+        let (bytes, _) =
+            build_static_bundle_with_draft(workspace.path(), &source.title, tree_schema, draft)
+                .with_context(|| "form the static export's source bundle")?;
+        Ok(bytes)
     }
 
     pub fn run_forever(&self) -> Result<()> {
@@ -1338,14 +1412,26 @@ impl HttpValidatorApi {
         decode_bytes(response, "bundle download")
     }
 
-    fn download_export_source(&self, job: &ExportJob) -> Result<Vec<u8>> {
+    fn download_export_source(&self, job: &ExportJob, download_url: &str) -> Result<Vec<u8>> {
         let response = self
             .claimed(
-                self.client.get(self.resolved_url(&job.source_download_url)),
+                self.client.get(self.resolved_url(download_url)),
                 &job.claim_id,
             )
             .send()?;
         decode_bytes(response, "portable export source download")
+    }
+
+    /// A delivered static-materialization file travels on the same
+    /// authenticated claim as the bundle source.
+    fn download_static_source_file(&self, job: &ExportJob, download_url: &str) -> Result<Vec<u8>> {
+        let response = self
+            .claimed(
+                self.client.get(self.resolved_url(download_url)),
+                &job.claim_id,
+            )
+            .send()?;
+        decode_bytes(response, "portable export static source download")
     }
 
     fn download_export_object(&self, job: &ExportJob, path: &str) -> Result<Vec<u8>> {
@@ -1674,6 +1760,104 @@ struct ExportJobEnvelope {
     job: ExportJob,
 }
 
+/// The export source an `ExportJob` names.
+///
+/// The discriminator is explicit: a bundle and a static materialization are
+/// different transports and neither is a fallback for the other.
+#[derive(Debug)]
+enum ExportSource {
+    /// The source is already a portable bundle the API captured.
+    Bundle {
+        sha256: String,
+        size_bytes: u64,
+        download_url: String,
+    },
+    /// The source is the static materialization the Instance served.
+    StaticMaterialization(StaticMaterializationSource),
+}
+
+/// The delivered static tree an export job names, file by file.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StaticMaterializationSource {
+    title: String,
+    entry: String,
+    spa_fallback: bool,
+    tree_schema: u32,
+    files: Vec<StaticSourceFile>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StaticSourceFile {
+    path: String,
+    /// The media type the Instance served. The packer derives the portable
+    /// tree's media type from the path with the one shared table, so this
+    /// stays informational: it is parsed to keep the payload strict, not
+    /// trusted as identity.
+    #[allow(dead_code)]
+    media_type: String,
+    sha256: String,
+    size_bytes: u64,
+    download_url: String,
+}
+
+impl StaticMaterializationSource {
+    /// The most files a static materialization may deliver.
+    const MAX_FILES: usize = 2000;
+    /// The interface's title bound, in characters.
+    const MAX_TITLE_CHARS: usize = 120;
+
+    /// Every descriptor-level rule the interface states, checked before a
+    /// byte is downloaded.
+    fn validate(&self) -> Result<()> {
+        let title_chars = self.title.chars().count();
+        if title_chars == 0 || title_chars > Self::MAX_TITLE_CHARS || self.title.trim().is_empty() {
+            return Err(invalid_export_source(format!(
+                "static_source.title must be 1..={} characters",
+                Self::MAX_TITLE_CHARS
+            )));
+        }
+        if self.files.is_empty() {
+            return Err(invalid_export_source(
+                "static_source.files must carry at least one file",
+            ));
+        }
+        if self.files.len() > Self::MAX_FILES {
+            return Err(invalid_export_source(format!(
+                "static_source.files carries more than {} files",
+                Self::MAX_FILES
+            )));
+        }
+        let mut paths = BTreeSet::new();
+        for file in &self.files {
+            if !paths.insert(file.path.as_str()) {
+                return Err(invalid_export_source(format!(
+                    "static_source repeats the path `{}`",
+                    file.path
+                )));
+            }
+            validate_relative_path(&file.path).map_err(|_| {
+                invalid_export_source(format!(
+                    "static_source path `{}` is not a safe relative path",
+                    file.path
+                ))
+            })?;
+        }
+        if !paths.contains(self.entry.as_str()) {
+            return Err(invalid_export_source(
+                "static_source.entry must name one of its files",
+            ));
+        }
+        match self.tree_schema {
+            1 | 2 => Ok(()),
+            other => Err(invalid_export_source(format!(
+                "static_source.tree_schema {other} is not 1 or 2"
+            ))),
+        }
+    }
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ExportJob {
@@ -1681,14 +1865,79 @@ struct ExportJob {
     claim_id: String,
     #[allow(dead_code)]
     claim_expires_at: String,
-    source_bundle_sha256: String,
-    source_size_bytes: u64,
-    source_download_url: String,
+    /// Explicit source discriminator; absent means the historical bundle
+    /// source. Unknown values fail; they never fall back.
+    #[serde(default)]
+    source_kind: Option<String>,
+    // `source_kind = "bundle"`: the captured portable bundle (today's
+    // payload).
+    #[serde(default)]
+    source_bundle_sha256: Option<String>,
+    #[serde(default)]
+    source_size_bytes: Option<u64>,
+    #[serde(default)]
+    source_download_url: Option<String>,
+    // `source_kind = "static_materialization"`: the served static tree.
+    #[serde(default)]
+    static_source: Option<StaticMaterializationSource>,
     #[allow(dead_code)]
     include_saved_data: bool,
     portability: PortableDependencyProfile,
     capture: Option<HostedInstanceCaptureV1>,
     capture_downloads: BTreeMap<String, String>,
+}
+
+impl ExportJob {
+    /// Validate the payload's source discriminator and combination rules.
+    fn export_source(&self) -> Result<ExportSource> {
+        match self.source_kind.as_deref().unwrap_or("bundle") {
+            "bundle" => {
+                if self.static_source.is_some() {
+                    return Err(invalid_export_source(
+                        "a bundle source must not carry static_source",
+                    ));
+                }
+                let sha256 = self.source_bundle_sha256.clone().ok_or_else(|| {
+                    invalid_export_source("a bundle source requires source_bundle_sha256")
+                })?;
+                let size_bytes = self.source_size_bytes.ok_or_else(|| {
+                    invalid_export_source("a bundle source requires source_size_bytes")
+                })?;
+                let download_url = self.source_download_url.clone().ok_or_else(|| {
+                    invalid_export_source("a bundle source requires source_download_url")
+                })?;
+                Ok(ExportSource::Bundle {
+                    sha256,
+                    size_bytes,
+                    download_url,
+                })
+            }
+            "static_materialization" => {
+                if self.source_bundle_sha256.is_some()
+                    || self.source_size_bytes.is_some()
+                    || self.source_download_url.is_some()
+                {
+                    return Err(invalid_export_source(
+                        "a static_materialization source must not carry bundle source fields",
+                    ));
+                }
+                let source = self.static_source.clone().ok_or_else(|| {
+                    invalid_export_source("a static_materialization source requires static_source")
+                })?;
+                source.validate()?;
+                Ok(ExportSource::StaticMaterialization(source))
+            }
+            other => Err(invalid_export_source(format!(
+                "unknown source_kind `{other}`"
+            ))),
+        }
+    }
+}
+
+/// A source descriptor the job payload itself cannot satisfy. The code is part
+/// of the wire contract with the control plane and is acked verbatim.
+fn invalid_export_source(detail: impl std::fmt::Display) -> anyhow::Error {
+    anyhow::anyhow!("portable_export_source_invalid: {detail}")
 }
 
 #[derive(Debug, Deserialize)]
@@ -1950,7 +2199,9 @@ fn classify_rejection(error: &anyhow::Error) -> &'static str {
 
 fn classify_export_failure(error: &anyhow::Error) -> &'static str {
     let message = format!("{error:#}");
-    if message.contains("dependency unavailable") {
+    if message.contains("portable_export_source_invalid") {
+        "portable_export_source_invalid"
+    } else if message.contains("dependency unavailable") {
         "portable_export_dependency_unavailable"
     } else if message.contains("digest") || message.contains("size") {
         "portable_export_integrity_failure"

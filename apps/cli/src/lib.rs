@@ -753,6 +753,27 @@ struct StaticBundleArgs {
     /// Portable tree schema: v1 (default) or v2. v2 carries arbitrary binary media.
     #[arg(long, default_value = "v1")]
     tree_schema: String,
+    /// Pack a source that has no capsule.toml with this App Preset. Required
+    /// when the source has no manifest and refused when it has one.
+    #[arg(long, value_enum)]
+    preset: Option<StaticBundlePreset>,
+}
+
+#[derive(Clone, Copy, Debug, clap::ValueEnum)]
+enum StaticBundlePreset {
+    /// Exactly one HTML file: the whole app is that one document.
+    SingleHtml,
+    /// A static website: the tree is served as-is from its root index.html.
+    StaticFiles,
+}
+
+impl StaticBundlePreset {
+    fn authoring(self) -> ato_formation::preset::AppPreset {
+        match self {
+            Self::SingleHtml => ato_formation::preset::AppPreset::SingleHtml,
+            Self::StaticFiles => ato_formation::preset::AppPreset::StaticFiles,
+        }
+    }
 }
 
 #[derive(Debug, Args)]
@@ -1674,20 +1695,47 @@ fn native_bundle(args: NativeBundleArgs) -> Result<()> {
     Ok(())
 }
 
-/// Compile an `ato.capsule/1` static Web route into a portable wire v3 bundle
-/// with no build: the packer hashes the tree this route already declares.
+/// Compile an `ato.capsule/1` static Web route, or a source that fits an App
+/// Preset, into a portable wire v3 bundle with no build: the packer hashes the
+/// tree that route declares.
 fn static_bundle(args: StaticBundleArgs) -> Result<()> {
     let schema = match args.tree_schema.as_str() {
         "v1" => "ato.portable-tree/1",
         "v2" => "ato.portable-tree/2",
         other => anyhow::bail!("unknown --tree-schema {other}"),
     };
-    let (bytes, bundle) = ato_portable_application::build_static_bundle_with_schema(
-        &args.source,
-        &args.title,
-        schema,
-    )
+    let manifest = args
+        .source
+        .join(ato_formation::capsule_toml::CAPSULE_FILE_NAME);
+    let packed = if manifest.exists() {
+        if args.preset.is_some() {
+            anyhow::bail!(
+                "{} already exists; --preset is only for a source without capsule.toml",
+                manifest.display()
+            );
+        }
+        // A manifested source keeps the existing behaviour: the packer reads
+        // the authoring file it already has.
+        ato_portable_application::build_static_bundle_with_schema(&args.source, &args.title, schema)
+    } else {
+        let preset = args.preset.with_context(|| {
+            format!(
+                "no {} in {}; pass --preset single-html or --preset static-files",
+                ato_formation::capsule_toml::CAPSULE_FILE_NAME,
+                args.source.display()
+            )
+        })?;
+        // The Preset synthesizes the same authoring pair an author would have
+        // written by hand; the packer binds it to the tree it hashes.
+        ato_portable_application::build_static_bundle_with_draft(
+            &args.source,
+            &args.title,
+            schema,
+            ato_formation::preset::synthesize_authoring(preset.authoring()),
+        )
+    }
     .with_context(|| format!("compile static bundle from {}", args.source.display()))?;
+    let (bytes, bundle) = packed;
     fs::write(&args.output, &bytes)
         .with_context(|| format!("write static bundle {}", args.output.display()))?;
     println!("Packed: {}", args.output.display());
