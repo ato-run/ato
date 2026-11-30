@@ -3,8 +3,8 @@
 //!
 //! This is the public registry surface described by the Capsule Hub MVP. It is
 //! deliberately separate from [`crate::hub`], which is the private, end-to-end
-//! encrypted capsulehub push/pull: nothing here changes the meaning of a
-//! capsulehub link, its fragment key, or the ciphertext store.
+//! encrypted share (`ato share push` / `ato share pull`): nothing here changes
+//! the meaning of a capsulehub link, its fragment key, or the ciphertext store.
 //!
 //! Two orders are fixed by the contract:
 //!

@@ -1,4 +1,7 @@
-//! `ato hub push` / `ato hub pull`: client-side capsulehub distribution.
+//! `ato share push` / `ato share pull`: client-side capsulehub distribution.
+//!
+//! `ato hub push` / `ato hub pull` remain as deprecated aliases: they print one
+//! deprecation line and then run the same implementations below.
 //!
 //! `ato hub publish` is the public Capsule Hub registry and lives in
 //! `hub_public`; it shares only the local formed-bundle validator below.
@@ -74,8 +77,9 @@ const HUB_OBJECTS_PATH: &str = "/v1/capsulehub/objects/";
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(600);
 
+/// The encrypted private share: `ato share push` / `ato share pull`.
 #[derive(Subcommand)]
-pub enum HubCommands {
+pub enum ShareCommands {
     /// Validate a formed `.capsule`, encrypt it, upload it, and print the link.
     ///
     /// No Capsule identity is registered anywhere: the coordinator only stores
@@ -84,6 +88,20 @@ pub enum HubCommands {
     /// Download, verify, decrypt, and validate a shared link into a file.
     ///
     /// The capsule is never run or imported by this command.
+    Pull(PullArgs),
+}
+
+#[derive(Subcommand)]
+pub enum HubCommands {
+    /// Deprecated alias of `ato share push`.
+    ///
+    /// Validate a formed `.capsule`, encrypt it, upload it, and print the link.
+    /// Prints one deprecation line to stderr before doing the same work.
+    Push(PushArgs),
+    /// Deprecated alias of `ato share pull`.
+    ///
+    /// Download, verify, decrypt, and validate a shared link into a file.
+    /// Prints one deprecation line to stderr before doing the same work.
     Pull(PullArgs),
     /// Publish a formed `.capsule` to the public Capsule Hub registry.
     ///
@@ -97,7 +115,7 @@ pub enum HubCommands {
 
 #[derive(Args)]
 pub struct PushArgs {
-    /// `.capsule` bundle to publish through the hub.
+    /// `.capsule` bundle to validate, encrypt, and share.
     pub capsule: PathBuf,
     /// Hub base URL (origin plus optional path base). Falls back to
     /// `ATO_HUB_URL`; there is no default hub.
@@ -138,11 +156,30 @@ pub struct PullArgs {
 
 pub fn run(command: HubCommands) -> Result<()> {
     match command {
-        HubCommands::Push(args) => push(args),
-        HubCommands::Pull(args) => pull(args),
+        HubCommands::Push(args) => {
+            deprecated_alias("push");
+            push(args)
+        }
+        HubCommands::Pull(args) => {
+            deprecated_alias("pull");
+            pull(args)
+        }
         HubCommands::Publish(args) => crate::hub_public::publish(*args),
         HubCommands::Describe(args) => crate::hub_public::describe(args),
     }
+}
+
+pub fn run_share(command: ShareCommands) -> Result<()> {
+    match command {
+        ShareCommands::Push(args) => push(args),
+        ShareCommands::Pull(args) => pull(args),
+    }
+}
+
+/// The one stderr line `ato hub push` / `ato hub pull` keep emitting while
+/// they remain as aliases of the canonical `ato share` commands.
+fn deprecated_alias(subcommand: &str) {
+    eprintln!("warning: ato hub {subcommand} is deprecated; use ato share {subcommand} instead");
 }
 
 fn push(args: PushArgs) -> Result<()> {
@@ -259,7 +296,7 @@ fn push_bytes(
 
 fn pull(args: PullArgs) -> Result<()> {
     let link = SharedLink::parse(&args.link).context(
-        "Use the complete share URL printed by `ato hub push`, including its # fragment",
+        "Use the complete share URL printed by `ato share push`, including its # fragment",
     )?;
     let base = link.base_url().context("invalid capsulehub link base")?;
     ensure_transport_allowed(&base, args.allow_loopback_http)?;

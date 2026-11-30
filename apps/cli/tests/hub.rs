@@ -1,4 +1,8 @@
-//! `ato hub push` / `ato hub pull` integration tests.
+//! `ato share push` / `ato share pull` integration tests.
+//!
+//! The deprecated `ato hub push` / `ato hub pull` aliases are covered by the
+//! dedicated tests at the end of this file; every other test exercises the
+//! canonical `ato share` commands.
 //!
 //! Each test runs the real `ato` binary against an in-process HTTP hub on a
 //! loopback port. The stub hub is intentionally dumb: it stores ciphertext by
@@ -91,7 +95,7 @@ fn v4_bundle(directory: &Path) -> PathBuf {
 }
 
 fn v2_bundle(directory: &Path) -> PathBuf {
-    // The v2 reader accepts this minimal envelope; hub push must reject it by
+    // The v2 reader accepts this minimal envelope; share push must reject it by
     // identity domain before any validation or upload.
     let bytes = format!(
         "{{\"index\":{{\"objects\":[],\"root\":\"blake3:{}\",\"version\":2}},\"payloads\":[]}}",
@@ -368,26 +372,26 @@ fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 
 fn push(command: &mut AssertCommand, capsule: &Path, hub: &TestHub) -> Output {
     command
-        .args(["hub", "push"])
+        .args(["share", "push"])
         .arg(capsule)
         .args(["--hub-url", &hub.base_url()])
         .args(["--allow-loopback-http", "--token", PUT_TOKEN])
         .output()
-        .expect("ato hub push runs")
+        .expect("ato share push runs")
 }
 
 fn push_without_token(command: &mut AssertCommand, capsule: &Path, hub: &TestHub) -> Output {
     command
-        .args(["hub", "push"])
+        .args(["share", "push"])
         .arg(capsule)
         .args(["--hub-url", &hub.base_url()])
         .args(["--allow-loopback-http"])
         .output()
-        .expect("ato hub push runs")
+        .expect("ato share push runs")
 }
 
 fn pull(command: &mut AssertCommand, link: &str, output: &Path, force: bool) -> Output {
-    let builder = command.args(["hub", "pull", link]);
+    let builder = command.args(["share", "pull", link]);
     builder
         .arg("--output")
         .arg(output)
@@ -395,7 +399,7 @@ fn pull(command: &mut AssertCommand, link: &str, output: &Path, force: bool) -> 
     if force {
         builder.arg("--force");
     }
-    builder.output().expect("ato hub pull runs")
+    builder.output().expect("ato share pull runs")
 }
 
 fn link_from(output: &Output) -> String {
@@ -699,7 +703,7 @@ fn plain_http_loopback_requires_the_explicit_flag() {
     let hub = TestHub::start(Some(PUT_TOKEN));
 
     let pushed = ato()
-        .args(["hub", "push"])
+        .args(["share", "push"])
         .arg(&capsule)
         .args(["--hub-url", &hub.base_url()])
         .args(["--token", PUT_TOKEN])
@@ -716,7 +720,7 @@ fn plain_http_loopback_requires_the_explicit_flag() {
     let link = link_from(&push(&mut ato(), &capsule, &hub));
     let output = directory.path().join("pulled.capsule");
     let pulled = ato()
-        .args(["hub", "pull", &link, "--output"])
+        .args(["share", "pull", &link, "--output"])
         .arg(&output)
         .output()
         .unwrap();
@@ -734,7 +738,7 @@ fn push_requires_an_explicit_hub_url() {
     let directory = tempfile::tempdir().unwrap();
     let capsule = v3_bundle(directory.path());
     let pushed = ato()
-        .args(["hub", "push"])
+        .args(["share", "push"])
         .arg(&capsule)
         .args(["--allow-loopback-http", "--token", PUT_TOKEN])
         .output()
@@ -753,7 +757,7 @@ fn push_accepts_the_hub_url_from_the_environment() {
     let capsule = v3_bundle(directory.path());
     let hub = TestHub::start(Some(PUT_TOKEN));
     let pushed = ato()
-        .args(["hub", "push"])
+        .args(["share", "push"])
         .arg(&capsule)
         .args(["--allow-loopback-http", "--token", PUT_TOKEN])
         .env("ATO_HUB_URL", hub.base_url())
@@ -811,7 +815,7 @@ fn pull_never_runs_or_imports_the_capsule() {
     let output = output_dir.join("pulled.capsule");
 
     let pulled = ato()
-        .args(["hub", "pull", &link, "--allow-loopback-http", "--output"])
+        .args(["share", "pull", &link, "--allow-loopback-http", "--output"])
         .arg(&output)
         .env("ATO_HOME", &ato_home)
         .output()
@@ -840,7 +844,7 @@ fn pull_with_env_token(
     configured_hub: Option<&str>,
 ) -> Output {
     command
-        .args(["hub", "pull", link, "--allow-loopback-http", "--output"])
+        .args(["share", "pull", link, "--allow-loopback-http", "--output"])
         .arg(output);
     if let Some(configured_hub) = configured_hub {
         command.args(["--hub-url", configured_hub]);
@@ -848,7 +852,7 @@ fn pull_with_env_token(
     command
         .env("ATO_HUB_TOKEN", token)
         .output()
-        .expect("ato hub pull runs")
+        .expect("ato share pull runs")
 }
 
 fn get_requests(hub: &TestHub) -> Vec<RecordedRequest> {
@@ -941,12 +945,12 @@ fn env_token_is_sent_to_the_configured_hub_only() {
     // `ATO_HUB_URL` is the same configured hub.
     let env_output = directory.path().join("via-env.capsule");
     let via_env = ato()
-        .args(["hub", "pull", &link, "--allow-loopback-http", "--output"])
+        .args(["share", "pull", &link, "--allow-loopback-http", "--output"])
         .arg(&env_output)
         .env("ATO_HUB_URL", hub.base_url())
         .env("ATO_HUB_TOKEN", "read-token")
         .output()
-        .expect("ato hub pull runs");
+        .expect("ato share pull runs");
     assert_success(&via_env);
     assert!(env_output.is_file());
 
@@ -999,12 +1003,12 @@ fn explicit_token_is_sent_even_to_a_non_configured_hub() {
 
     let output = directory.path().join("pulled.capsule");
     let pulled = ato()
-        .args(["hub", "pull", &link, "--allow-loopback-http"])
+        .args(["share", "pull", &link, "--allow-loopback-http"])
         .args(["--token", "read-token"])
         .args(["--hub-url", "https://other.example", "--output"])
         .arg(&output)
         .output()
-        .expect("ato hub pull runs");
+        .expect("ato share pull runs");
     assert_success(&pulled);
     assert!(output.is_file());
     let gets = get_requests(&hub);
@@ -1013,5 +1017,204 @@ fn explicit_token_is_sent_even_to_a_non_configured_hub() {
         gets[0].header("authorization"),
         Some("Bearer read-token"),
         "an explicit --token is the user's choice for this link"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// `ato share` is canonical; `ato hub push|pull` are deprecated aliases
+// ---------------------------------------------------------------------------
+
+const HUB_PUSH_DEPRECATION: &str =
+    "warning: ato hub push is deprecated; use ato share push instead";
+const HUB_PULL_DEPRECATION: &str =
+    "warning: ato hub pull is deprecated; use ato share pull instead";
+
+fn hub_push_alias(command: &mut AssertCommand, capsule: &Path, hub: &TestHub) -> Output {
+    command
+        .args(["hub", "push"])
+        .arg(capsule)
+        .args(["--hub-url", &hub.base_url()])
+        .args(["--allow-loopback-http", "--token", PUT_TOKEN])
+        .output()
+        .expect("ato hub push alias runs")
+}
+
+fn hub_pull_alias(command: &mut AssertCommand, link: &str, output: &Path) -> Output {
+    command
+        .args(["hub", "pull", link, "--allow-loopback-http", "--output"])
+        .arg(output)
+        .output()
+        .expect("ato hub pull alias runs")
+}
+
+/// Assert the alias printed exactly the one deprecation line and return the
+/// remaining stderr, so it can be compared byte-for-byte with `ato share`.
+fn without_deprecation(output: &Output, expected_line: &str) -> String {
+    let message = stderr(output);
+    let (first, rest) = message.split_once('\n').unwrap_or((message.as_str(), ""));
+    assert_eq!(first, expected_line);
+    rest.to_owned()
+}
+
+fn help_of(args: &[&str]) -> String {
+    let output = ato().args(args).output().unwrap();
+    assert_success(&output);
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+#[test]
+fn share_and_the_deprecated_aliases_document_the_same_arguments() {
+    let share = help_of(&["share", "--help"]);
+    assert!(share.contains("push"), "{share}");
+    assert!(share.contains("pull"), "{share}");
+    assert!(share.contains("Encrypted link"), "{share}");
+
+    for (args, required) in [
+        (
+            &["share", "push", "--help"][..],
+            &["--hub-url", "--token", "--allow-loopback-http"][..],
+        ),
+        (
+            &["share", "pull", "--help"][..],
+            &["--output", "--force", "--token", "--allow-loopback-http"][..],
+        ),
+        (
+            &["hub", "push", "--help"][..],
+            &["--hub-url", "--token", "--allow-loopback-http"][..],
+        ),
+        (
+            &["hub", "pull", "--help"][..],
+            &["--output", "--force", "--token", "--allow-loopback-http"][..],
+        ),
+    ] {
+        let help = help_of(args);
+        for flag in required {
+            assert!(help.contains(flag), "{args:?} must document {flag}: {help}");
+        }
+    }
+
+    let hub_push_help = help_of(&["hub", "push", "--help"]);
+    assert!(
+        hub_push_help.to_lowercase().contains("deprecated")
+            && hub_push_help.contains("ato share push"),
+        "{hub_push_help}"
+    );
+    let hub_pull_help = help_of(&["hub", "pull", "--help"]);
+    assert!(
+        hub_pull_help.to_lowercase().contains("deprecated")
+            && hub_pull_help.contains("ato share pull"),
+        "{hub_pull_help}"
+    );
+    let hub_help = help_of(&["hub", "--help"]);
+    assert!(
+        hub_help.contains("publish") && hub_help.contains("describe"),
+        "{hub_help}"
+    );
+    assert!(
+        hub_help.to_lowercase().contains("deprecated") && hub_help.contains("ato share"),
+        "{hub_help}"
+    );
+
+    // A missing subcommand or required argument stays a usage error (exit 2),
+    // exactly like the arguments the aliases already accepted.
+    for args in [
+        &["share"][..],
+        &["share", "push"][..],
+        &["share", "pull"][..],
+    ] {
+        let output = ato().args(args).output().unwrap();
+        assert_eq!(
+            output.status.code(),
+            Some(2),
+            "{args:?} must be a usage error: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
+#[test]
+fn deprecated_aliases_print_one_line_and_run_the_share_commands() {
+    let directory = tempfile::tempdir().unwrap();
+    let capsule = v3_bundle(directory.path());
+    let original = fs::read(&capsule).unwrap();
+    let hub = TestHub::start(Some(PUT_TOKEN));
+
+    // The canonical push never prints deprecation text.
+    let shared = push(&mut ato(), &capsule, &hub);
+    assert_success(&shared);
+    assert!(
+        !stderr(&shared).contains("deprecated"),
+        "{}",
+        stderr(&shared)
+    );
+    let shared_link = link_from(&shared);
+
+    // The alias adds exactly one line and uploads the same ContractRef.
+    let aliased = hub_push_alias(&mut ato(), &capsule, &hub);
+    assert_success(&aliased);
+    assert_eq!(without_deprecation(&aliased, HUB_PUSH_DEPRECATION), "");
+    let alias_link = link_from(&aliased);
+    assert_eq!(read_link(&shared_link).cid, read_link(&alias_link).cid);
+
+    // The canonical pull reports contract_ref and the destination path.
+    let shared_output = directory.path().join("shared.capsule");
+    let shared_pull = pull(&mut ato(), &shared_link, &shared_output, false);
+    assert_success(&shared_pull);
+    assert!(
+        !stderr(&shared_pull).contains("deprecated"),
+        "{}",
+        stderr(&shared_pull)
+    );
+    assert_eq!(fs::read(&shared_output).unwrap(), original);
+
+    // The alias pull performs the same download and reports the same
+    // ContractRef, adding only the one deprecation line.
+    let alias_output = directory.path().join("aliased.capsule");
+    let alias_pull = hub_pull_alias(&mut ato(), &alias_link, &alias_output);
+    assert_success(&alias_pull);
+    assert_eq!(without_deprecation(&alias_pull, HUB_PULL_DEPRECATION), "");
+    assert_eq!(fs::read(&alias_output).unwrap(), original);
+    let shared_stdout = String::from_utf8_lossy(&shared_pull.stdout);
+    let alias_stdout = String::from_utf8_lossy(&alias_pull.stdout);
+    assert_eq!(
+        shared_stdout.lines().next(),
+        alias_stdout.lines().next(),
+        "both commands report the same ContractRef: {alias_stdout}"
+    );
+}
+
+#[test]
+fn deprecated_aliases_fail_identically_apart_from_the_deprecation_line() {
+    let directory = tempfile::tempdir().unwrap();
+    let capsule = v2_bundle(directory.path());
+    let hub = TestHub::start(Some(PUT_TOKEN));
+
+    let shared = push(&mut ato(), &capsule, &hub);
+    let aliased = hub_push_alias(&mut ato(), &capsule, &hub);
+    assert!(!shared.status.success());
+    assert_eq!(shared.status.code(), aliased.status.code());
+    assert_eq!(
+        without_deprecation(&aliased, HUB_PUSH_DEPRECATION),
+        stderr(&shared)
+    );
+    assert!(hub.requests().is_empty(), "neither command may upload");
+
+    let shared_output = directory.path().join("shared.capsule");
+    let alias_output = directory.path().join("aliased.capsule");
+    let shared_pull = ato()
+        .args(["share", "pull", "not-a-share-link", "--output"])
+        .arg(&shared_output)
+        .output()
+        .unwrap();
+    let alias_pull = ato()
+        .args(["hub", "pull", "not-a-share-link", "--output"])
+        .arg(&alias_output)
+        .output()
+        .unwrap();
+    assert!(!shared_pull.status.success());
+    assert_eq!(shared_pull.status.code(), alias_pull.status.code());
+    assert_eq!(
+        without_deprecation(&alias_pull, HUB_PULL_DEPRECATION),
+        stderr(&shared_pull)
     );
 }

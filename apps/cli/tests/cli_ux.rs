@@ -33,7 +33,7 @@ fn help_groups_expose_public_tasks_and_the_init_example_works() {
         .take_while(|line| !line.is_empty())
         .filter_map(|line| line.split_whitespace().next())
         .collect();
-    assert_eq!(names, ["run", "app", "form", "hub", "login"]);
+    assert_eq!(names, ["run", "app", "form", "share", "hub", "login"]);
     assert!(help.contains("--help-all"));
     assert!(!help.contains("form-session"));
 
@@ -43,7 +43,7 @@ fn help_groups_expose_public_tasks_and_the_init_example_works() {
     let tools = help.find("Formation and runtime tools:").unwrap();
     assert!(help[use_apps..authoring].contains("  run "));
     assert!(help[tools..].contains("  form-session "));
-    for namespace in ["formation", "project", "runtime"] {
+    for namespace in ["formation", "project", "runtime", "share"] {
         assert!(help.contains(&format!("  {namespace} ")), "{help}");
     }
     assert!(!help.contains("__worker"));
