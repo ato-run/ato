@@ -76,6 +76,17 @@ pub const INSTANCE_SNAPSHOT_CONTRACT_VERIFIER: &str = "ato.contract.instance-sna
 /// steps themselves are an [`crate::scenario::ScenarioV1`] object in the bundle
 /// closure. Execution and receipt evidence belong to the runtime, not here.
 pub const SCENARIO_CONTRACT_VERIFIER: &str = "ato.contract.scenario@1";
+/// The browser-scenario acceptance verifier: a running candidate driven
+/// through a declared sequence of browser operations.
+///
+/// The requirement names the scenario by its content address in the `digest`
+/// field; the steps themselves are a
+/// [`crate::browser_scenario::BrowserScenarioV1`] object in the bundle
+/// closure. This build validates that object and binds its reference into
+/// `K`; a browser executor does not exist yet, so the local verifier reports
+/// the requirement as not verifiable here rather than claiming a success
+/// nothing observed.
+pub const BROWSER_SCENARIO_CONTRACT_VERIFIER: &str = "ato.contract.browser-scenario@1";
 /// The TLS acceptance verifier: the certificate a port actually presents.
 ///
 /// K states only what must hold for every valid run — a chain to a public
@@ -265,11 +276,25 @@ pub struct ScenarioRequirement {
     pub scenario: Observed<String>,
 }
 
+/// A content-addressed browser scenario requirement.
+///
+/// The shape is the Scenario requirement's: a logical Port and the
+/// `sha256:` reference of an `ato.browser-scenario/1` object. It is always
+/// stated for the same reason — a capture would have to read bytes this build
+/// does not have, so it is refused rather than bound to something nobody
+/// looked at.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BrowserScenarioRequirement {
+    pub port: String,
+    pub scenario: Observed<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RequirementDraft {
     Http(HttpRequirement),
     InputIdentity(InputIdentityRequirement),
     Scenario(ScenarioRequirement),
+    BrowserScenario(BrowserScenarioRequirement),
     Tls(TlsRequirement),
 }
 
@@ -1293,47 +1318,22 @@ fn bind_contract(
                     start: None,
                 }
             }
-            RequirementDraft::Scenario(scenario) => {
-                if !known_ports.contains(scenario.port.as_str()) {
-                    return Err(AuthoringError::Unresolved {
-                        referrer: format!("contract.require.{}", observation.id),
-                        what: "port",
-                        id: scenario.port.clone(),
-                    });
-                }
-                let reference = match &scenario.scenario {
-                    Observed::Stated(value) if crate::scenario::is_scenario_ref(value) => {
-                        value.clone()
-                    }
-                    Observed::Stated(_) => {
-                        return Err(malformed(
-                            format!("contract.require.{}.scenario", observation.id),
-                            "expected a scenario reference as sha256:<64 lowercase hex>",
-                        ));
-                    }
-                    Observed::Capture => {
-                        return Err(AuthoringError::CaptureUnresolvable {
-                            field: format!("contract.require.{}.scenario", observation.id),
-                            detail: "a scenario is content-addressed; state its digest rather \
-                                     than asking this build to capture one"
-                                .to_owned(),
-                        });
-                    }
-                };
-                BoundRequirement {
-                    id: observation.id.clone(),
-                    verifier: SCENARIO_CONTRACT_VERIFIER.to_owned(),
-                    port: Some(scenario.port.clone()),
-                    method: None,
-                    path: None,
-                    status: None,
-                    body_digest: None,
-                    input: None,
-                    digest: Some(reference),
-                    server_name: None,
-                    start: None,
-                }
-            }
+            RequirementDraft::Scenario(scenario) => bind_content_addressed_scenario(
+                observation,
+                &scenario.port,
+                &scenario.scenario,
+                SCENARIO_CONTRACT_VERIFIER,
+                "scenario",
+                known_ports,
+            )?,
+            RequirementDraft::BrowserScenario(scenario) => bind_content_addressed_scenario(
+                observation,
+                &scenario.port,
+                &scenario.scenario,
+                BROWSER_SCENARIO_CONTRACT_VERIFIER,
+                "browser scenario",
+                known_ports,
+            )?,
             RequirementDraft::Tls(tls) => {
                 if !known_ports.contains(tls.port.as_str()) {
                     return Err(AuthoringError::Unresolved {
@@ -1381,6 +1381,59 @@ fn bind_contract(
     Ok(BoundContract {
         schema: BOUND_CONTRACT_SCHEMA.to_owned(),
         requirements,
+    })
+}
+
+/// Bind a content-addressed scenario requirement.
+///
+/// The Port must be declared by the Derivation and the reference must be a
+/// `sha256:` object: a capture would have to read bytes this build does not
+/// have, so it is refused rather than bound to something nobody looked at.
+fn bind_content_addressed_scenario(
+    observation: &ObservationDraft,
+    port: &str,
+    reference: &Observed<String>,
+    verifier: &str,
+    document: &str,
+    known_ports: &BTreeSet<&str>,
+) -> Result<BoundRequirement, AuthoringError> {
+    if !known_ports.contains(port) {
+        return Err(AuthoringError::Unresolved {
+            referrer: format!("contract.require.{}", observation.id),
+            what: "port",
+            id: port.to_owned(),
+        });
+    }
+    let reference = match reference {
+        Observed::Stated(value) if crate::scenario::is_scenario_ref(value) => value.clone(),
+        Observed::Stated(_) => {
+            return Err(malformed(
+                format!("contract.require.{}.scenario", observation.id),
+                format!("expected a {document} reference as sha256:<64 lowercase hex>"),
+            ));
+        }
+        Observed::Capture => {
+            return Err(AuthoringError::CaptureUnresolvable {
+                field: format!("contract.require.{}.scenario", observation.id),
+                detail: format!(
+                    "a {document} is content-addressed; state its digest rather than asking this \
+                     build to capture one"
+                ),
+            });
+        }
+    };
+    Ok(BoundRequirement {
+        id: observation.id.clone(),
+        verifier: verifier.to_owned(),
+        port: Some(port.to_owned()),
+        method: None,
+        path: None,
+        status: None,
+        body_digest: None,
+        input: None,
+        digest: Some(reference),
+        server_name: None,
+        start: None,
     })
 }
 

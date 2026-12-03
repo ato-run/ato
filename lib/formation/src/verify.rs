@@ -39,9 +39,9 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::authoring::{
-    BoundContract, HTTP_CONTRACT_VERIFIER, INSTANCE_SNAPSHOT_CONTRACT_VERIFIER,
-    SCENARIO_CONTRACT_VERIFIER, TERMINAL_CONTRACT_VERIFIER, TLS_CONTRACT_VERIFIER, TlsStart,
-    WORKSPACE_CONTRACT_VERIFIER,
+    BROWSER_SCENARIO_CONTRACT_VERIFIER, BoundContract, HTTP_CONTRACT_VERIFIER,
+    INSTANCE_SNAPSHOT_CONTRACT_VERIFIER, SCENARIO_CONTRACT_VERIFIER, TERMINAL_CONTRACT_VERIFIER,
+    TLS_CONTRACT_VERIFIER, TlsStart, WORKSPACE_CONTRACT_VERIFIER,
 };
 use crate::scenario::{
     SCENARIO_VERIFIER_VERSION, ScenarioObservation, ScenarioResult, is_scenario_ref,
@@ -840,6 +840,15 @@ pub fn verify(contract: &BoundContract, candidate: &CandidateObservation) -> Con
                         by: format!("runtime scenario verifier {}", requirement.id),
                     }
                 }
+                BROWSER_SCENARIO_CONTRACT_VERIFIER => {
+                    // A browser scenario is driven through a browser. This
+                    // build has no browser executor, so Formation can only name
+                    // the platform gate that will decide it; a Deferred outcome
+                    // never makes a receipt fully satisfied.
+                    ObservationOutcome::Deferred {
+                        by: format!("platform browser scenario verifier {}", requirement.id),
+                    }
+                }
                 TLS_CONTRACT_VERIFIER => {
                     // A certificate is presented by a running listener.
                     // Formation builds artifacts and starts nothing, so it
@@ -1035,6 +1044,15 @@ pub fn verify_runtime(
                         Some(_) => ObservationOutcome::Satisfied,
                     }
                 }
+                BROWSER_SCENARIO_CONTRACT_VERIFIER => ObservationOutcome::Failed {
+                    code: "browser_scenario_executor_unavailable",
+                    detail: format!(
+                        "{} observes a browser scenario and this build has no browser \
+                         executor; a browser scenario is executed and decided by a platform \
+                         verifier, not by the local runner",
+                        requirement.id
+                    ),
+                },
                 TLS_CONTRACT_VERIFIER => {
                     let port = requirement.port.as_deref().unwrap_or_default();
                     let server_name = requirement.server_name.as_deref().unwrap_or_default();

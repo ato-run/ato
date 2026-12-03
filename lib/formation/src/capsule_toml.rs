@@ -35,7 +35,8 @@ use std::collections::BTreeMap;
 use toml::Value;
 
 use crate::authoring::{
-    AuthoringDraft, AuthoringError, AuthoringProvenance, BROWSER_PROTOCOL, ContractDraft,
+    AuthoringDraft, AuthoringError, AuthoringProvenance, BROWSER_PROTOCOL,
+    BROWSER_SCENARIO_CONTRACT_VERIFIER, BrowserScenarioRequirement, ContractDraft,
     ContractIdentity, DerivationDraft, EffectClass, HTTP_PROTOCOL, HttpRequirement, InputDraft,
     InputIdentityRequirement, ObservationDraft, Observed, PROCESS_PROTOCOL, PlatformDraft,
     PortDraft, RequirementDraft, RuntimeDraft, SCENARIO_CONTRACT_VERIFIER,
@@ -62,6 +63,7 @@ pub const LEGACY_STORE_SCHEMA_KEY: &str = "schema_version";
 const USE_HTTP_CONTRACT: &str = "ato.contract.http@1";
 const USE_WORKSPACE_CONTRACT: &str = "ato.contract.workspace@1";
 const USE_SCENARIO_CONTRACT: &str = SCENARIO_CONTRACT_VERIFIER;
+const USE_BROWSER_SCENARIO_CONTRACT: &str = BROWSER_SCENARIO_CONTRACT_VERIFIER;
 const USE_TLS_CONTRACT: &str = TLS_CONTRACT_VERIFIER;
 
 /// The only address a workload may bind for anything outside to reach it.
@@ -299,6 +301,7 @@ pub fn render_capsule_toml(draft: &AuthoringDraft) -> Result<String, CapsuleToml
         RequirementDraft::Http(h)=>json!({"id":r.id,"use":USE_HTTP_CONTRACT,"port":h.port,"method":h.method,"path":h.path,"expect":{"status":h.status,"body_digest":h.body_digest.as_ref().map(&observed)}}),
         RequirementDraft::InputIdentity(i)=>json!({"id":r.id,"use":USE_WORKSPACE_CONTRACT,"input":i.input,"expect":{"digest":observed(&i.digest)}}),
         RequirementDraft::Scenario(s)=>json!({"id":r.id,"use":USE_SCENARIO_CONTRACT,"port":s.port,"scenario":observed(&s.scenario)}),
+        RequirementDraft::BrowserScenario(s)=>json!({"id":r.id,"use":USE_BROWSER_SCENARIO_CONTRACT,"port":s.port,"scenario":observed(&s.scenario)}),
         RequirementDraft::Tls(t)=>json!({"id":r.id,"use":USE_TLS_CONTRACT,"port":t.port,"server_name":t.server_name,"start":t.start.as_str()})
     }).collect();
     let mut contract_doc = json!({"require":requirements});
@@ -1302,6 +1305,36 @@ fn read_contract(
                         scenario: Observed::Stated(raw),
                     })
                 }
+                USE_BROWSER_SCENARIO_CONTRACT => {
+                    // A browser-scenario requirement has the scenario form: a
+                    // port and a content reference, with the steps in the
+                    // object the reference names. The document schema is
+                    // ato.browser-scenario/1, not ato.scenario/1.
+                    if require.contains_key("method")
+                        || require.contains_key("path")
+                        || require.contains_key("input")
+                        || require.contains_key("server_name")
+                        || require.contains_key("start")
+                    {
+                        return Err(malformed(
+                            what.clone(),
+                            "a browser-scenario requirement states only `port` and `scenario`",
+                        ));
+                    }
+                    only(expect, &format!("{what}.expect"), &[])?;
+                    let raw = required_str(require, "scenario", &what)?;
+                    if raw == "capture" {
+                        return Err(malformed(
+                            format!("{what}.scenario"),
+                            "a browser scenario is content-addressed; state its sha256 reference, \
+                             not \"capture\"",
+                        ));
+                    }
+                    RequirementDraft::BrowserScenario(BrowserScenarioRequirement {
+                        port: required_str(require, "port", &what)?,
+                        scenario: Observed::Stated(raw),
+                    })
+                }
                 USE_TLS_CONTRACT => {
                     // A certificate requirement observes a port, the name the
                     // certificate must cover, and how TLS starts there. It
@@ -1376,7 +1409,8 @@ fn read_contract(
                         format!(
                             "{other:?} is not a verifier this build can decide; \
                              use {USE_HTTP_CONTRACT}, {USE_WORKSPACE_CONTRACT}, \
-                             {USE_SCENARIO_CONTRACT} or {USE_TLS_CONTRACT}"
+                             {USE_SCENARIO_CONTRACT}, {USE_BROWSER_SCENARIO_CONTRACT} or \
+                             {USE_TLS_CONTRACT}"
                         ),
                     ));
                 }
